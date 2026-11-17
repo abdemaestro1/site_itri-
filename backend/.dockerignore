@@ -1,0 +1,37 @@
+# ---------------------------------------------------------------------------
+# Backend build context — everything listed here is excluded from `docker build`
+# ---------------------------------------------------------------------------
+
+# Secrets & local environment (never bake these into an image)
+.env
+.env.*
+!.env.example
+
+# Python virtualenvs and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Tests are run on the host / in CI, not inside the production image
+tests/
+
+# Logs and scratch files
+*.log
+logs/
+tmp/
+
+# VCS / editor / docs
+.git/
+.gitignore
+.idea/
+.vscode/
+*.md
+
+# Docker files themselves
+Dockerfile
+.dockerignore

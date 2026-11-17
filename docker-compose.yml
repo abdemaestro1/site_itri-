@@ -1,0 +1,88 @@
+# =============================================================================
+# DataPrep Studio — production stack
+#
+#   browser ──▶ frontend (nginx :8080) ──/api/*──▶ backend (uvicorn :8000)
+#
+# Every value below is read from .env through Compose interpolation and has a
+# safe default, so `docker compose up --build` works with or without a .env.
+# See .env.example for the full list of variables.
+# =============================================================================
+
+services:
+  # ------------------------------------------------------------------ API --
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: dataprep-backend:1.0.0
+    container_name: dataprep-backend
+
+    environment:
+      # --- runtime -------------------------------------------------------
+      APP_ENV: ${APP_ENV:-production}
+      # Internal port: the Nginx proxy in the frontend container targets
+      # `backend:8000`, so this stays fixed inside the stack.
+      PORT: "8000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Nginx serves the UI; FastAPI only exposes the API.
+      SERVE_FRONTEND: "false"
+      # --- security ------------------------------------------------------
+      # Origins allowed to call the API directly (only relevant when
+      # VITE_API_BASE is set). A wildcard is rejected when APP_ENV=production.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      # --- data limits ---------------------------------------------------
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      MAX_ROWS: ${MAX_ROWS:-500000}
+      MAX_COLUMNS: ${MAX_COLUMNS:-500}
+      MAX_SESSIONS: ${MAX_SESSIONS:-25}
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-180}
+      # --- leakage-safe split --------------------------------------------
+      TEST_SIZE: ${TEST_SIZE:-0.2}
+      RANDOM_STATE: ${RANDOM_STATE:-42}
+      # --- class balancing (SMOTE) ----------------------------------------
+      IMBALANCE_RATIO_THRESHOLD: ${IMBALANCE_RATIO_THRESHOLD:-0.5}
+
+    ports:
+      # Published on loopback only: the API (and Swagger UI) stay reachable
+      # from this machine, while the UI is what you share on the LAN.
+      # Change to "0.0.0.0:${PORT:-8000}:8000" to expose it deliberately.
+      - "127.0.0.1:${PORT:-8000}:8000"
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ UI --
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Baked into the JS bundle at build time (Vite).
+        # Empty → same-origin requests, Nginx proxies /api (recommended).
+        VITE_API_BASE: ${VITE_API_BASE:-}
+    image: dataprep-frontend:1.0.0
+    container_name: dataprep-frontend
+
+    ports:
+      # The URL you present: http://localhost:8080
+      - "${FRONTEND_PORT:-8080}:80"
+
+    depends_on:
+      backend:
+        # The UI refuses to start before the API is actually healthy.
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    restart: unless-stopped

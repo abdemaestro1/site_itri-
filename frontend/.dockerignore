@@ -1,0 +1,29 @@
+# ---------------------------------------------------------------------------
+# Frontend build context — everything listed here is excluded from `docker build`
+# ---------------------------------------------------------------------------
+
+# Never copy the host's node_modules into the image: `npm ci` installs the
+# exact locked dependencies for the container's platform instead.
+node_modules/
+
+# Build output is produced inside the image, not copied from the host
+dist/
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Logs and OS/editor noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.git/
+.gitignore
+
+# Docker files themselves (nginx.conf must stay: the image COPYs it)
+Dockerfile
+.dockerignore

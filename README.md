@@ -1,0 +1,308 @@
+# DataPrep Studio
+
+**Data preprocessing & cleaning platform** — upload a messy CSV/Excel file, explore it,
+review every anomaly with its statistical justification, run a leakage-safe cleaning
+pipeline (with optional **SMOTE class balancing** for imbalanced classification targets),
+and download the cleaned dataset plus an automated multi-sheet Excel report.
+
+Built as a TP (Travaux Pratiques) deliverable: a **React (Vite + Tailwind CSS)** frontend
+on top of a **FastAPI** backend using **pandas** and **scikit-learn**.
+
+---
+
+## Architecture
+
+```
+                        ┌─────────────────────────────────────────────┐
+  browser  ──HTTP──▶    │  frontend container  (nginx:1.27-alpine)    │
+  :8080                 │  • serves the built React bundle            │
+                        │  • SPA fallback → React Router deep links   │
+                        │  • gzip + security headers                  │
+                        └───────────────────┬─────────────────────────┘
+                                            │  /api/*  (internal network, :8000)
+                                            ▼
+                        ┌─────────────────────────────────────────────┐
+                        │  backend container  (python:3.12-slim)      │
+                        │  • FastAPI + uvicorn (non-root user)        │
+                        │  • pandas · NumPy · scikit-learn            │
+                        │  • in-memory dataset sessions (no database) │
+                        │  • /health liveness probe                   │
+                        └─────────────────────────────────────────────┘
+```
+
+By default the browser only talks to **one origin** (nginx), which proxies `/api` to the
+backend — so no CORS is involved. The backend is additionally published on
+`127.0.0.1:8000` so you can open the Swagger UI locally.
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18 · **Vite 5** · Tailwind CSS 3 · react-router-dom · Recharts · lucide-react |
+| Backend | FastAPI · Pydantic v2 · uvicorn |
+| Data / ML | pandas · NumPy · scikit-learn (per-feature `Pipeline`s, fit on the train split only) · imbalanced-learn (SMOTE) |
+| Reporting | xlsxwriter (report) + openpyxl (dataset export) |
+| Infra | Docker multi-stage builds · Docker Compose · Nginx |
+
+---
+
+## Prerequisites
+
+| Tool | Version | Check |
+|---|---|---|
+| Docker Engine | 20.10+ | `docker --version` |
+| Docker Compose | v2 (`docker compose`) | `docker compose version` |
+| Git | any | `git --version` |
+
+> Only needed for local development **without** Docker: Python 3.12+, Node 20+ (nvm works well).
+
+---
+
+## Quick start (Docker — recommended)
+
+### 1. Clone the repository
+
+```bash
+git clone <repository-url>
+cd TP-site-web-itri
+```
+
+### 2. Configure the environment
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` and adjust at least:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FRONTEND_PORT` | `8080` | Port of the web UI you open in the browser |
+| `PORT` | `8000` | Port of the API (published on `127.0.0.1` only) |
+| `ALLOWED_ORIGINS` | `http://localhost:8080,…` | Origins allowed to call the API directly |
+| `VITE_API_BASE` | *(empty)* | API base URL **baked into the bundle at build time** |
+| `MAX_UPLOAD_MB` | `100` | Upload limit, enforced by both Nginx and FastAPI |
+| `LOG_LEVEL` | `info` | `debug` \| `info` \| `warning` \| `error` |
+| `SECRET_KEY` | placeholder | Reserved for future auth — generate with `openssl rand -hex 32` |
+
+Every value has a safe default, so the stack also runs **without** a `.env` file.
+
+### 3. Build and start
+
+```bash
+docker compose up --build
+```
+
+or, with the legacy binary name:
+
+```bash
+docker-compose up --build
+```
+
+First build takes a few minutes (scikit-learn/pandas wheels + `npm ci`). Add `-d` to run
+in the background:
+
+```bash
+docker compose up --build -d
+```
+
+### 4. Open the application
+
+| URL | What it is |
+|---|---|
+| <http://localhost:8080> | **The application** (present this one) |
+| <http://127.0.0.1:8000/api/docs> | Swagger UI / API documentation |
+| <http://127.0.0.1:8000/health> | Backend liveness probe → `{"status":"ok"}` |
+| <http://localhost:8080/healthz> | Frontend liveness probe → `ok` |
+
+Change `FRONTEND_PORT` or `PORT` in `.env` if the defaults are taken.
+
+---
+
+## Configuration reference
+
+All variables live in `.env` (git-ignored — **never commit it**). Compose reads them for
+`${VARIABLE}` interpolation and passes them to the containers.
+
+| Variable | Default | Consumed by | Description |
+|---|---|---|---|
+| `APP_ENV` | `production` | backend | `production` forbids wildcard CORS origins |
+| `PORT` | `8000` | compose → backend | Host port for the API (`127.0.0.1` bound) |
+| `FRONTEND_PORT` | `8080` | compose → frontend | Host port for the web UI |
+| `LOG_LEVEL` | `info` | backend | Application + uvicorn log level |
+| `ALLOWED_ORIGINS` | localhost list | backend | Comma-separated CORS allow-list, no `*` in production |
+| `VITE_API_BASE` | *(empty)* | frontend **build** | API base URL; empty = same-origin `/api` proxy |
+| `MAX_UPLOAD_MB` | `100` | backend + nginx | Maximum request body size |
+| `MAX_ROWS` / `MAX_COLUMNS` | `500000` / `500` | backend | Dataset guardrails |
+| `MAX_SESSIONS` / `SESSION_TTL_MINUTES` | `25` / `180` | backend | In-memory dataset sessions (LRU + TTL) |
+| `TEST_SIZE` / `RANDOM_STATE` | `0.2` / `42` | backend | Leakage-safe train/test split |
+| `IMBALANCE_RATIO_THRESHOLD` | `0.5` | backend | Below this minority/majority ratio a target is flagged imbalanced (SMOTE offered) |
+| `ENABLE_DOCS` | `true` | backend | Set `false` to hide `/api/docs` publicly |
+| `SECRET_KEY` | placeholder | — | Reserved for future auth; not read by the current build |
+
+> **`VITE_API_BASE` is a build-time variable.** Vite inlines `import.meta.env.VITE_*` into
+> the JavaScript bundle, so changing it requires a rebuild:
+> `docker compose build --no-cache frontend`.
+
+---
+
+## Local development (without Docker)
+
+**Terminal 1 — backend**
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+.venv/bin/uvicorn app.main:app --reload --port 8000 --app-dir backend
+```
+
+**Terminal 2 — frontend**
+
+```bash
+cd frontend
+npm install
+npm run dev          # http://localhost:5173  (proxies /api → :8000)
+```
+
+Vite only exposes variables prefixed with `VITE_` — see `frontend/.env.example`.
+
+---
+
+## Tests
+
+```bash
+# End-to-end logic + leakage assertions (no server needed)
+cd backend && ../.venv/bin/python tests/smoke_test.py
+
+# HTTP contract tests (needs a running server on :8000)
+.venv/bin/uvicorn app.main:app --port 8000 --app-dir backend &
+cd backend && ../.venv/bin/python tests/api_test.py
+```
+
+The smoke test contains a **direct leakage assertion**: the fitted scaler's centre must
+equal the *training-split* statistic and must differ from the full-data statistic.
+
+---
+
+## Security notes
+
+* **Secrets** — only environment variables; `.env` is git-ignored (`.env` / `.env.*`
+  patterns in `.gitignore`) and `.env.example` contains placeholders only.
+* **CORS** — explicit allow-list from `ALLOWED_ORIGINS`; a wildcard (`*`) aborts startup
+  when `APP_ENV=production`.
+* **Strict input validation** — request bodies use Pydantic models with
+  `extra="forbid"` + `strict=True` (unknown fields and type coercion are rejected with 422).
+* **Upload limits** — enforced twice: Nginx `client_max_body_size` and an ASGI middleware
+  that returns `413` *before* the body is buffered.
+* **Containers** — backend runs as a non-root user (`uid 10001`); images contain only
+  production dependencies (no tests, no `.env`, no caches).
+* **HTTP headers** — Nginx sets `X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`, `Permissions-Policy`, a CSP and `server_tokens off`.
+* **No data leakage** — imputers/scalers/encoders are `fit` on the training split only.
+* **Leakage-safe SMOTE** — synthetic minority rows are interpolated from the training
+  split only (held-out rows never contribute a neighbour), appended at the end of the
+  export and flagged in an `is_synthetic` column so they can be audited or dropped.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause & fix |
+|---|---|
+| `port is already allocated` | Another service uses 8080/8000 → change `FRONTEND_PORT` / `PORT` in `.env`, then `docker compose up -d` |
+| `frontend` container restarts, logs show *dependency failed to start* | The backend never became healthy → `docker compose logs backend` |
+| Page loads but uploads fail with *Cannot reach the server* | Backend is down or not ready → `docker compose ps` (both should be `healthy`), `docker compose logs backend` |
+| Changed `VITE_API_BASE`, nothing happens | It is compiled into the bundle → `docker compose build --no-cache frontend && docker compose up -d` |
+| Browser console: CORS error | You set a cross-origin `VITE_API_BASE` → add that exact origin to `ALLOWED_ORIGINS` and restart |
+| `413 file_too_large` on upload | File exceeds `MAX_UPLOAD_MB` → raise it in `.env` **and** keep nginx `client_max_body_size` (in `frontend/nginx.conf`) in sync |
+| `422 invalid_payload` on plan/configure | Strict schema: an unknown field or a wrong type was sent (e.g. `"true"` instead of `true`) |
+| Old JS/CSS after a redeploy | Hard-refresh (`Ctrl+Shift+R`); `index.html` is served with `no-cache`, hashed assets are immutable |
+| `docker compose` says unknown option / old syntax | Install the Compose **v2 plugin** (`docker compose version`) |
+| Build fails on `npm ci` | Delete stale host state: `rm -rf frontend/node_modules && docker compose build --no-cache frontend` |
+
+Useful commands while debugging:
+
+```bash
+docker compose ps                 # status + health
+docker compose logs -f backend    # API logs (LOG_LEVEL controls verbosity)
+docker compose logs -f frontend   # nginx logs
+```
+
+---
+
+## Stop and clean up
+
+```bash
+docker compose stop          # stop containers (keep them)
+docker compose down          # stop + remove containers & networks (keep images)
+docker compose down -v       # also remove named volumes
+docker compose down --rmi local --volumes   # also remove the images built here
+docker system prune -f       # optional: reclaim dangling build cache
+```
+
+To rebuild from scratch after pulling changes:
+
+```bash
+docker compose build --no-cache
+docker compose up -d
+```
+
+---
+
+## Project structure
+
+```
+TP-site-web-itri/
+├── docker-compose.yml          # orchestration: frontend + backend + healthchecks
+├── .env.example                # all supported environment variables (placeholders)
+├── backend/
+│   ├── Dockerfile              # multi-stage, slim, non-root, HEALTHCHECK
+│   ├── .dockerignore
+│   ├── requirements.txt        # production dependencies only
+│   ├── app/
+│   │   ├── main.py             # FastAPI app, CORS, body-size guard, /health
+│   │   ├── config.py           # env-driven settings (PORT, ALLOWED_ORIGINS, …)
+│   │   ├── errors.py           # unified {error:{code,message,hint,details}} envelope
+│   │   ├── schemas.py          # strict Pydantic request/response contracts
+│   │   ├── store.py            # in-memory LRU dataset sessions
+│   │   ├── routers/            # dataset · analysis · execution
+│   │   └── core/               # loading, kinds, profiling, anomalies, actions,
+│   │                           # planner, executor, reporting
+│   └── tests/                  # smoke_test.py (50 checks) · api_test.py (33 checks)
+└── frontend/
+    ├── Dockerfile              # node:22-alpine build → nginx:1.27-alpine serve
+    ├── nginx.conf              # SPA fallback, gzip, /api proxy, security headers
+    ├── .dockerignore
+    ├── .env.example            # VITE_API_BASE for local dev
+    ├── vite.config.js          # dev proxy /api → :8000
+    └── src/
+        ├── api/client.js       # fetch wrapper — base URL from VITE_API_BASE
+        ├── store/AppContext.jsx
+        ├── components/         # ui · layout · shared · eda · preprocess
+        └── pages/              # Import · EDA · Preprocessing · Export · 404
+```
+
+---
+
+## API overview
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/dataset/upload` | multipart upload → dataset session |
+| `POST` | `/api/dataset/{id}/configure` | learning type + target |
+| `GET` | `/api/dataset/{id}` | full state (restores the UI after reload) |
+| `GET` | `/api/dataset/{id}/profile` | EDA payload |
+| `GET` | `/api/dataset/{id}/analysis` | anomalies, justifications, recommendations |
+| `GET` | `/api/dataset/{id}/imbalance` | class distribution + SMOTE eligibility |
+| `POST` | `/api/dataset/{id}/plan` | validate decisions → compiled pipeline |
+| `GET` | `/api/dataset/{id}/preview` | before/after table (fit on train split only) |
+| `POST` | `/api/dataset/{id}/execute` | run the pipeline → metrics + audit |
+| `GET` | `/api/dataset/{id}/download?format=csv\|xlsx` | cleaned dataset |
+| `GET` | `/api/dataset/{id}/report` | automated Excel report |
+| `DELETE` | `/api/dataset/{id}` | release the session |
+| `GET` | `/health` · `/api/health` | liveness probe · detailed health |
+
+All errors share one envelope:
+`{"error": {"code": "…", "message": "…", "hint": "…", "details": …}}`.
+
+---
+
+*FastAPI · scikit-learn · React · Tailwind CSS · Docker*
