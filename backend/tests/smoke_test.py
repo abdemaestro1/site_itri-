@@ -32,6 +32,11 @@ from app.core.executor import (                            # noqa: E402
     execute,
 )
 from app.core.loading import read_table                    # noqa: E402
+from app.core.confusion import (                          # noqa: E402
+    compute_confusion,
+    detect_confusion_eligibility,
+    fit_and_evaluate,
+)
 from app.core.planner import build_plan, default_decisions # noqa: E402
 from app.core.profiling import build_profile               # noqa: E402
 from app.core.reporting import build_report                # noqa: E402
@@ -455,6 +460,254 @@ def main() -> int:
         "smote: no marker column when nothing was added",
         "is_synthetic" not in noop.clean_df.columns,
     )
+
+    print()
+    print("=" * 78)
+    print("11. CONFUSION MATRIX")
+    print("=" * 78)
+
+    # ---- pure metric maths --------------------------------------------- #
+    y_true = np.array(["no", "no", "yes", "yes"])
+    y_pred = np.array(["no", "yes", "yes", "no"])
+    binary = compute_confusion(y_true, y_pred, labels=["no", "yes"])
+    check("confusion: labels preserved", binary["labels"] == ["no", "yes"], str(binary["labels"]))
+    check("confusion: matrix sums to the evaluated rows",
+          sum(map(sum, binary["matrix"])) == len(y_true), str(binary["matrix"]))
+    check("confusion: binary tp+fp+fn+tn == total",
+          sum(binary["binary"][key] for key in ("tp", "fp", "fn", "tn")) == binary["total"],
+          str(binary["binary"]))
+    check("confusion: positive class stated explicitly",
+          binary["binary"]["positive_label"] in ("no", "yes"),
+          str(binary["binary"]["positive_label"]))
+    check("confusion: accuracy in [0, 1]",
+          0.0 <= binary["accuracy"] <= 1.0, str(binary["accuracy"]))
+
+    multi_true = np.array(["a", "a", "b", "b", "c", "c"])
+    multi_pred = np.array(["a", "b", "b", "b", "c", "a"])
+    multi = compute_confusion(multi_true, multi_pred, labels=["a", "b", "c"])
+    check("confusion: multiclass is NxN",
+          len(multi["matrix"]) == 3 and all(len(row) == 3 for row in multi["matrix"]),
+          f"{len(multi['matrix'])}x{len(multi['matrix'][0])}")
+    check("confusion: multiclass has no binary block", multi["binary"] is None)
+    check("confusion: multiclass matrix sums to the evaluated rows",
+          sum(map(sum, multi["matrix"])) == len(multi_true))
+    check(
+        "confusion: row-normalised rows sum to 1",
+        all(abs(sum(row) - 1.0) < 1e-6 for row in multi["normalized"]),
+        str([round(sum(row), 6) for row in multi["normalized"]]),
+    )
+
+    # A declared class that never appears keeps a zero row/column.
+    absent = compute_confusion(
+        np.array(["a", "b", "a"]), np.array(["a", "a", "b"]), labels=["a", "b", "ghost"]
+    )
+    check(
+        "confusion: absent class keeps a zero row and column",
+        len(absent["labels"]) == 3
+        and absent["matrix"][2] == [0, 0, 0]
+        and [row[2] for row in absent["matrix"]] == [0, 0, 0],
+        str(absent["matrix"]),
+    )
+
+    # ---- end-to-end: binary classification run -------------------------- #
+    check(
+        "confusion: classification run computed the matrix",
+        result.confusion is not None,
+        f"reason={result.metrics.get('confusion_reason')}",
+    )
+    if result.confusion is not None:
+        check(
+            "confusion: matrix sums to the held-out test size",
+            sum(map(sum, result.confusion["matrix"])) == result.split["test_rows"],
+            f"{sum(map(sum, result.confusion['matrix']))} vs {result.split['test_rows']}",
+        )
+        check(
+            "confusion: no training row evaluated",
+            result.confusion["total"] == result.split["test_rows"],
+        )
+        check(
+            "confusion: metrics mirror the payload",
+            abs(result.metrics["accuracy"] - result.confusion["accuracy"]) < 1e-3,
+            f"{result.metrics['accuracy']} vs {result.confusion['accuracy']}",
+        )
+        check(
+            "confusion: per-class support covers every evaluated row",
+            sum(entry["support"] for entry in result.confusion["per_class"])
+            == result.confusion["total"],
+        )
+        check(
+            "confusion: JSON-safe payload (no numpy types)",
+            not any(
+                type(value).__module__.startswith("numpy")
+                for value in (
+                    result.confusion["accuracy"],
+                    result.confusion["total"],
+                    result.confusion["labels"][0],
+                    result.confusion["matrix"][0][0],
+                )
+            ),
+        )
+
+    # ---- SMOTE run: a synthetic row must never be evaluated -------------- #
+    check(
+        "confusion: SMOTE run still computed the matrix",
+        smote_result.confusion is not None,
+        f"reason={smote_result.metrics.get('confusion_reason')}",
+    )
+    if smote_result.confusion is not None:
+        check(
+            "confusion: zero synthetic rows in the evaluation set",
+            smote_result.confusion["synthetic_rows_in_eval"] == 0,
+            str(smote_result.confusion["synthetic_rows_in_eval"]),
+        )
+        check(
+            "confusion: matrix sums to the held-out test size (SMOTE run)",
+            sum(map(sum, smote_result.confusion["matrix"]))
+            == smote_result.split["test_rows"],
+            f"{sum(map(sum, smote_result.confusion['matrix']))} vs "
+            f"{smote_result.split['test_rows']}",
+        )
+        check(
+            "confusion: training rows include the synthetic tail",
+            smote_result.confusion["train_rows"]
+            == smote_result.split["train_rows"] + smote_result.smote["synthetic_rows"],
+            f"{smote_result.confusion['train_rows']} vs "
+            f"{smote_result.split['train_rows']}+{smote_result.smote['synthetic_rows']}",
+        )
+        check(
+            "confusion: SMOTE export carries the marker (so the eval check is non-trivial)",
+            smote_result.smote["marker_column"] in smote_result.clean_df.columns,
+            smote_result.smote["marker_column"],
+        )
+
+    # ---- multiclass run -------------------------------------------------- #
+    multi_frame = pd.DataFrame(
+        {
+            "f1": rng.normal(0, 1, 300),
+            "f2": rng.normal(0, 1, 300),
+            "grp": rng.choice(["x", "y"], 300),
+            "cls": rng.choice(["low", "mid", "high"], 300),
+        }
+    )
+    multi_analysis = analyze_dataset(multi_frame, target="cls", learning_type="supervised")
+    multi_plan = build_plan(
+        multi_frame, multi_analysis, dataset_id="multi", target="cls",
+        learning_type="supervised", decisions=default_decisions(multi_analysis),
+        options={"drop_duplicates": True, "drop_missing_target": True},
+    )
+    multi_result = execute(multi_frame, multi_plan, target="cls", learning_type="supervised")
+    check(
+        "confusion: multiclass run computed a square matrix",
+        multi_result.confusion is not None
+        and len(multi_result.confusion["matrix"]) == len(multi_result.confusion["labels"])
+        and len(multi_result.confusion["labels"]) == 3,
+        str(multi_result.confusion and multi_result.confusion["labels"]),
+    )
+    if multi_result.confusion is not None:
+        check(
+            "confusion: multiclass matrix sums to the test size",
+            sum(map(sum, multi_result.confusion["matrix"]))
+            == multi_result.split["test_rows"],
+        )
+        check(
+            "confusion: multiclass has no binary block",
+            multi_result.confusion["binary"] is None,
+        )
+
+    # ---- ineligible setups must explain themselves ----------------------- #
+    reg_frame = imb.assign(churn=imb["age"])
+    reg_analysis = analyze_dataset(reg_frame, target="churn", learning_type="supervised")
+    reg_plan = build_plan(
+        reg_frame, reg_analysis, dataset_id="reg", target="churn",
+        learning_type="supervised", decisions=default_decisions(reg_analysis),
+        options={"drop_duplicates": True, "drop_missing_target": True},
+    )
+    reg_result = execute(reg_frame, reg_plan, target="churn", learning_type="supervised",
+                         task="regression")
+    check("confusion: regression run returns null", reg_result.confusion is None)
+    check(
+        "confusion: regression explains why",
+        "regression" in (reg_result.metrics.get("confusion_reason") or ""),
+        str(reg_result.metrics.get("confusion_reason")),
+    )
+    check("confusion: regression metrics carry no accuracy", "accuracy" not in reg_result.metrics)
+
+    unsup_frame = imb.drop(columns=["churn"])
+    unsup_analysis = analyze_dataset(unsup_frame, target=None, learning_type="unsupervised")
+    unsup_plan = build_plan(
+        unsup_frame, unsup_analysis,
+        dataset_id="unsup", target=None, learning_type="unsupervised",
+        decisions=default_decisions(unsup_analysis),
+        options={"drop_duplicates": True, "drop_missing_target": True},
+    )
+    unsup_result = execute(unsup_frame, unsup_plan, target=None,
+                           learning_type="unsupervised")
+    check("confusion: unsupervised run returns null", unsup_result.confusion is None)
+    check(
+        "confusion: unsupervised explains why",
+        "supervised" in (unsup_result.metrics.get("confusion_reason") or ""),
+        str(unsup_result.metrics.get("confusion_reason")),
+    )
+
+    eligibility = detect_confusion_eligibility(
+        imb, target="churn", learning_type="supervised", task="regression"
+    )
+    check("confusion: eligibility guard flags regression", not eligibility["eligible"])
+    check(
+        "confusion: eligibility guard carries a reason",
+        bool(eligibility["reason"]),
+        str(eligibility["reason"]),
+    )
+
+    # ---- the evaluation really is the held-out split -------------------- #
+    work_cf, _, _ = _prepare_rows(
+        frame, target="churn_target",
+        row_operations={"drop_duplicates": True, "drop_missing_target": True},
+    )
+    tr_idx, te_idx, _, _ = _split_indices(
+        work_cf, target="churn_target", learning_type="supervised",
+        test_size=0.2, random_state=42,
+    )
+    payload, failure = fit_and_evaluate(
+        work_cf.iloc[tr_idx].drop(columns=["churn_target"]),
+        work_cf.iloc[tr_idx]["churn_target"],
+        work_cf.iloc[te_idx].drop(columns=["churn_target"]),
+        work_cf.iloc[te_idx]["churn_target"],
+        labels=["churn", "stay"],
+        random_state=42,
+    )
+    check("confusion: fit_and_evaluate scores the test rows only",
+          failure is None and payload is not None and payload["total"] == len(te_idx),
+          str(failure or payload and payload["total"]))
+    check("confusion: fit_and_evaluate reports its scope",
+          payload is not None and payload["scope"] == "held-out test split only",
+          str(payload and payload["scope"]))
+
+    # ---- the Excel sheet ------------------------------------------------- #
+    cm_report = build_report(
+        filename="customers.csv",
+        profile=profile,
+        analysis=analysis,
+        applied=result.applied,
+        execution={
+            "metrics": result.metrics,
+            "split": result.split,
+            "smote": result.smote,
+            "confusion": result.confusion,
+        },
+        clean_df=result.clean_df,
+        learning_type="supervised",
+        target="churn_target",
+        task="classification",
+    )
+    cm_sheet = pd.read_excel(io.BytesIO(cm_report), sheet_name="Confusion_Matrix", header=None)
+    sheet_text = " ".join(str(cell) for cell in cm_sheet.to_numpy().flatten())
+    check("confusion: report sheet has the matrix header",
+          "Actual" in sheet_text, sheet_text[:160])
+    check("confusion: report sheet reports accuracy",
+          "Accuracy" in sheet_text, sheet_text[:160])
+    check("confusion: report sheet states the leakage contract",
+          "held-out test split" in sheet_text, sheet_text[:200])
 
     print()
     print("=" * 78)

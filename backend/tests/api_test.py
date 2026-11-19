@@ -10,6 +10,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -277,6 +278,113 @@ def main() -> int:
     )
     check("unknown balancing field rejected", status == 422,
           str(body.get("error", {}))[:120])
+
+    print()
+    print("=" * 70)
+    print("CONFUSION MATRIX")
+    print("=" * 70)
+    status, body, _ = request("GET", f"/api/dataset/{dataset_id}/confusion")
+    check("GET /confusion (classification)", status == 200, str(body)[:140])
+    confusion = (body or {}).get("confusion") or {}
+    labels = confusion.get("labels") or []
+    matrix = confusion.get("matrix") or []
+    check("confusion: payload returned", bool(confusion), str(body)[:140])
+    check("confusion: square matrix over ≥ 2 classes",
+          len(labels) >= 2 and len(matrix) == len(labels)
+          and all(len(row) == len(labels) for row in matrix),
+          f"{len(matrix)}x{len(matrix[0]) if matrix else 0}")
+    matrix_total = sum(sum(row) for row in matrix)
+    check("confusion: matrix sums to its total",
+          matrix_total == confusion.get("total"), f"{matrix_total}")
+    check("confusion: scored on the held-out split only",
+          confusion.get("scope") == "held-out test split only",
+          str(confusion.get("scope")))
+    check("confusion: no synthetic row evaluated",
+          confusion.get("synthetic_rows_in_eval") == 0,
+          str(confusion.get("synthetic_rows_in_eval")))
+    check("confusion: per-class metrics cover every class",
+          len(confusion.get("per_class") or []) == len(labels))
+    check("confusion: accuracy reported",
+          isinstance(confusion.get("accuracy"), float), str(confusion.get("accuracy")))
+    binary = confusion.get("binary")
+    check("confusion: binary tp+fp+fn+tn == total",
+          bool(binary) and sum(binary[k] for k in ("tp", "fp", "fn", "tn"))
+          == confusion.get("total"), str(binary))
+    check("confusion: eligibility reported alongside",
+          (body or {}).get("eligibility", {}).get("eligible") is True)
+
+    status, state, _ = request("GET", f"/api/dataset/{dataset_id}")
+    check("confusion persisted in session state",
+          status == 200 and ((state.get("execution") or {}).get("confusion")) is not None,
+          str(((state.get("execution") or {}).get("confusion")))[:100])
+    metrics = (state.get("execution") or {}).get("metrics") or {}
+    check("confusion: metrics echo accuracy",
+          abs(metrics.get("accuracy", -1) - confusion.get("accuracy", 0)) < 1e-3,
+          f"metrics={metrics.get('accuracy')} payload={confusion.get('accuracy')}")
+
+    # The response contract is strict: an unknown field must be rejected the
+    # same way FastAPI rejects an unexpected request field (422).
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from pydantic import ValidationError
+
+        from app.schemas import ConfusionMatrixOut
+
+        try:
+            ConfusionMatrixOut.model_validate({**confusion, "bogus_field": 1})
+            unknown_rejected = False
+        except ValidationError:
+            unknown_rejected = True
+        check("confusion: unknown payload field rejected (422 contract)", unknown_rejected)
+    except ImportError:  # pragma: no cover - app package not importable
+        check("confusion: unknown payload field rejected (422 contract)", False,
+              "app.schemas not importable")
+
+    status, body, _ = request(
+        "POST", f"/api/dataset/{dataset_id}/execute",
+        {"decisions": [], "bogus_top_level": True},
+    )
+    check("unknown execute field rejected (422)", status == 422,
+          str(body.get("error", {}))[:120])
+
+    # --- regression target: null payload + human-readable reason --------- #
+    status, body, _ = request(
+        "POST", f"/api/dataset/{dataset_id}/configure",
+        {"learning_type": "supervised", "target": "value"},
+    )
+    check("configure continuous target → regression",
+          status == 200 and body.get("task") == "regression", str(body.get("task")))
+
+    status, body, _ = request(
+        "POST", f"/api/dataset/{dataset_id}/execute",
+        {"decisions": [], "drop_duplicates": True, "drop_missing_target": True},
+    )
+    check("regression execute returns null confusion",
+          status == 200 and body.get("confusion") is None,
+          str(body.get("error") or body.get("confusion"))[:140])
+    check("regression reason surfaced in metrics",
+          "regression" in (body.get("metrics", {}).get("confusion_reason") or ""),
+          str(body.get("metrics", {}).get("confusion_reason"))[:140])
+
+    status, body, _ = request("GET", f"/api/dataset/{dataset_id}/confusion")
+    hint = (body.get("error") or {}).get("hint", "")
+    check("regression GET /confusion → 422 with reason",
+          status == 422 and "regression" in hint, f"status={status} hint={hint[:120]}")
+
+    # --- eligible but never executed → 404 ------------------------------ #
+    status, fresh, _ = upload_multipart("/api/dataset/upload", "fresh.csv", make_csv())
+    check("second upload for the 404 path", status == 201, f"status={status}")
+    fresh_id = fresh["dataset_id"]
+    status, _, _ = request(
+        "POST", f"/api/dataset/{fresh_id}/configure",
+        {"learning_type": "supervised", "target": "label"},
+    )
+    check("second dataset configured", status == 200, f"status={status}")
+    status, body, _ = request("GET", f"/api/dataset/{fresh_id}/confusion")
+    hint = (body.get("error") or {}).get("hint", "")
+    check("not-executed GET /confusion → 404 with hint",
+          status == 404 and bool(hint), f"status={status} hint={hint[:120]}")
+    request("DELETE", f"/api/dataset/{fresh_id}")
 
     status, body, _ = request("DELETE", f"/api/dataset/{dataset_id}")
     check("delete session", status == 200 and body["deleted"] is True)
