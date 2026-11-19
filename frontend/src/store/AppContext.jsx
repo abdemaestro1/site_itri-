@@ -40,6 +40,9 @@ export function AppProvider({ children }) {
   const [plan, setPlan] = useState(null);
   const [preview, setPreview] = useState(null);
   const [execution, setExecution] = useState(null);
+  // Confusion matrix of the last run — null for regression / unsupervised /
+  // not-yet-computed (the API then carries a human-readable reason instead).
+  const [confusion, setConfusion] = useState(null);
 
   const [busy, setBusy] = useState({});
   const [restoring, setRestoring] = useState(true);
@@ -139,6 +142,7 @@ export function AppProvider({ children }) {
     setExecution(null);
     setImbalance(null);
     setBalancing(DEFAULT_BALANCING);
+    setConfusion(null);
   }, []);
 
   const persistSession = useCallback((datasetId) => {
@@ -335,6 +339,7 @@ export function AppProvider({ children }) {
         };
         const result = await api.post(`/api/dataset/${dataset.dataset_id}/execute`, payload);
         setExecution(result);
+        setConfusion(result.confusion || null);
         setPlan((current) => current || null);
         const smote = result.smote;
         const smotePart = smote?.applied
@@ -442,6 +447,8 @@ export function AppProvider({ children }) {
           setBalancing({ ...DEFAULT_BALANCING, ...savedBalancing });
         }
         setExecution(state.execution || null);
+        // Restored like `balancing`: the matrix persists server-side with the run.
+        setConfusion(state.execution?.confusion || null);
       } catch (error) {
         if (error instanceof ApiError && (error.status === 404 || error.code === 'not_found')) {
           forgetSession();
@@ -468,6 +475,7 @@ export function AppProvider({ children }) {
       plan,
       preview,
       execution,
+      confusion,
       // --- ui --- //
       busy,
       restoring,
@@ -508,6 +516,7 @@ export function AppProvider({ children }) {
       plan,
       preview,
       execution,
+      confusion,
       busy,
       restoring,
       toasts,

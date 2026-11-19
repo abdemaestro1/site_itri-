@@ -24,6 +24,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '../components/ui/Table';
 import { StatTile } from '../components/ui/StatTile';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Spinner } from '../components/ui/Spinner';
+import { ConfusionMatrixCard } from '../components/preprocess/ConfusionMatrixCard';
 import { formatBytes, formatDuration, formatNumber, formatPercent, plainText, statusMeta } from '../lib/format';
 import { cn } from '../lib/cn';
 
@@ -136,7 +137,8 @@ export function ExportPage() {
         <span className="min-w-0">
           <span className="block text-sm font-semibold text-fg">Automated report (.xlsx)</span>
           <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">
-            8 sheets: overview, statistics, anomalies, transformations, before/after
+            9 sheets: overview, statistics, anomalies, transformations, before/after, confusion
+            matrix
           </span>
         </span>
       </button>
@@ -208,7 +210,29 @@ export function ExportPage() {
                       {execution.smote.method})
                     </Badge>
                   ) : null}
+                  {execution.confusion ? (
+                    <Badge
+                      variant={
+                        execution.confusion.accuracy >= 0.8 ? 'success' : 'warning'
+                      }
+                    >
+                      accuracy {formatPercent(execution.confusion.accuracy * 100, 1)} ·{' '}
+                      {execution.confusion.labels.length} classes
+                    </Badge>
+                  ) : null}
                 </div>
+              ) : null}
+              {execution?.confusion ? (
+                <p className="mt-2 max-w-2xl text-[11px] leading-relaxed text-muted">
+                  Classification accuracy on the {formatNumber(execution.confusion.total)}{' '}
+                  held-out test rows:{' '}
+                  <span className="font-semibold text-fg">
+                    {formatPercent(execution.confusion.accuracy * 100, 1)}
+                  </span>{' '}
+                  · macro-F1 {formatPercent(execution.confusion.macro_f1 * 100, 1)} · fitted on{' '}
+                  {formatNumber(execution.confusion.train_rows)} training rows (plus any SMOTE
+                  synthetic tail), scored on held-out rows only.
+                </p>
               ) : null}
             </div>
           </div>
@@ -385,6 +409,9 @@ export function ExportPage() {
             </div>
           </div>
 
+          {/* ---------------- confusion matrix ---------------- */}
+          <ConfusionMatrixCard />
+
           {/* ---------------- applied transformations ---------------- */}
           <Card className="animate-fade-up">
             <CardHeader>
@@ -482,8 +509,8 @@ export function ExportPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface-2/60 px-4 py-3">
                 <p className="text-[11px] leading-relaxed text-muted">
                   The report is generated on demand and includes the feature grid, statistical
-                  metrics, anomalies with justification, applied transformations and the
-                  before/after scorecard.
+                  metrics, anomalies with justification, applied transformations, the
+                  before/after scorecard and the confusion matrix.
                 </p>
                 <div className="flex gap-2">
                   <Button
