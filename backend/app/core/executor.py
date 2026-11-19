@@ -17,6 +17,10 @@ Design
    are interpolated **from the training split only** and appended at the end of
    the export, flagged by an ``is_synthetic`` column so consumers can audit (or
    drop) them before any downstream evaluation.
+6. **Confusion matrix (classification only)** — a default classifier is fitted
+   on the training rows (plus the SMOTE synthetic tail) and scored **only** on
+   the held-out test rows. The evaluation frame is captured *before* SMOTE, so
+   a synthetic row can never enter the matrix.
 
 The final dataset is re-ordered by its original row position, so the exported
 file keeps the user's row order while every statistic came from the train fit.
@@ -40,6 +44,7 @@ from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, RobustScaler, Sta
 from ..config import Settings, settings as default_settings
 from ..errors import ProcessingError
 from .balancing import apply_smote
+from .confusion import detect_confusion_eligibility, fit_and_evaluate
 from .kinds import KIND_NUMERIC
 
 
@@ -571,6 +576,8 @@ class ExecutionResult:
     elapsed_ms: int = 0
     # SMOTE report (None when balancing was not requested).
     smote: dict[str, Any] | None = None
+    # Confusion matrix (None for regression / unsupervised / no held-out split).
+    confusion: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -815,6 +822,70 @@ def _applied_list(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return applied
 
 
+def _confusion_report(
+    *,
+    frame: pd.DataFrame,
+    cleaned: pd.DataFrame,
+    transformed: pd.DataFrame,
+    target: str | None,
+    learning_type: str | None,
+    task: str | None,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    kept_positions: np.ndarray,
+    marker_column: str | None,
+    random_state: int,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Fit the default classifier and score the held-out split (or explain why not).
+
+    Returns ``(payload, None)`` on success and ``(None, reason)`` otherwise.
+    The reason is human-readable so the API/UI can show an honest
+    "not applicable" state — exactly like the SMOTE eligibility report.
+
+    Leakage contract: ``X_train`` is built from the training rows that
+    survived preparation **plus** the SMOTE synthetic tail (both derive from
+    ``train_idx``), while ``X_test`` comes from ``transformed`` — captured
+    before SMOTE — so an ``is_synthetic`` row can never be evaluated.
+    """
+    eligibility = detect_confusion_eligibility(
+        frame, target=target, learning_type=learning_type, task=task
+    )
+    if not eligibility["eligible"]:
+        return None, str(eligibility["reason"])
+    if not target or target not in transformed.columns or target not in cleaned.columns:
+        return None, f"The target column `{target}` survived no transformation."
+    if test_idx.size == 0:
+        return None, (
+            "No held-out test split exists (tiny dataset) — computing the matrix on "
+            "the training rows would leak, so it was skipped."
+        )
+
+    # Training frame: natural rows kept by the outlier mask + the synthetic tail.
+    natural = int(len(kept_positions))
+    train_natural = np.flatnonzero(np.isin(kept_positions, train_idx))
+    synthetic_tail = np.arange(natural, len(cleaned))
+    train_frame = cleaned.iloc[np.concatenate([train_natural, synthetic_tail])]
+    # Evaluation frame: the pre-SMOTE transform of the held-out indices only.
+    test_frame = transformed.iloc[test_idx]
+
+    drop = [column for column in (target, marker_column) if column]
+    train_X = train_frame.drop(columns=[column for column in drop if column in train_frame.columns])
+    test_X = test_frame.drop(columns=[column for column in drop if column in test_frame.columns])
+
+    payload, reason = fit_and_evaluate(
+        train_X,
+        train_frame[target],
+        test_X,
+        test_frame[target],
+        labels=eligibility["labels"],
+        marker_column=marker_column,
+        random_state=random_state,
+    )
+    if payload is None:
+        return None, reason
+    return payload, None
+
+
 # --------------------------------------------------------------------------- #
 # Public API
 # --------------------------------------------------------------------------- #
@@ -824,6 +895,7 @@ def execute(
     *,
     target: str | None,
     learning_type: str | None,
+    task: str | None = None,
     balancing: dict[str, Any] | None = None,
     cfg: Settings = default_settings,
 ) -> ExecutionResult:
@@ -884,13 +956,17 @@ def execute(
     cleaned = cleaned.sort_index()
     cleaned = cleaned.reset_index(drop=True)
 
+    # Positions (in `work`) of every row that survived into `cleaned` — row i of
+    # `cleaned` corresponds to `kept_positions[i]`, which is how the train/test
+    # membership survives the reset above.
+    kept_positions = np.flatnonzero(mask)
+
     # ---- optional SMOTE (training split only) ------------------------------
     smote_info: dict[str, Any] | None = None
     if balancing and balancing.get("enabled") and target:
         # `mask` marks the rows that survived preparation — map the training
         # indices through it so SMOTE only ever draws neighbours from rows that
         # also fitted the transformers. Held-out rows never contribute.
-        kept_positions = np.flatnonzero(mask)
         train_kept = np.flatnonzero(np.isin(kept_positions, train_idx))
         cleaned, smote_info = apply_smote(
             cleaned,
@@ -915,6 +991,34 @@ def execute(
     metrics["synthetic_rows"] = (
         int(smote_info["synthetic_rows"]) if smote_info and smote_info.get("applied") else 0
     )
+
+    # ---- confusion matrix (supervised classification only) ---------------- #
+    # Leakage contract (see app/core/confusion.py):
+    #   * the classifier is fitted on the training rows — natural rows kept by
+    #     `mask` plus the SMOTE synthetic tail (both originate from `train_idx`);
+    #   * it is scored **only** on `test_idx`, taken from `transformed`, which
+    #     was captured *before* SMOTE — so an `is_synthetic` row can never enter
+    #     the evaluation set.
+    confusion, confusion_reason = _confusion_report(
+        frame=frame,
+        cleaned=cleaned,
+        transformed=transformed,
+        target=target,
+        learning_type=learning_type,
+        task=task,
+        train_idx=train_idx,
+        test_idx=test_idx,
+        kept_positions=kept_positions,
+        marker_column=(smote_info or {}).get("marker_column") if smote_info else None,
+        random_state=int(cfg.random_state),
+    )
+    if confusion is not None:
+        for key in ("accuracy", "macro_f1", "weighted_f1"):
+            metrics[key] = round(float(confusion[key]), 4)
+        metrics["confusion_model"] = confusion.get("model", "")
+    elif confusion_reason:
+        metrics["confusion_reason"] = confusion_reason
+
     elapsed_ms = int((time.perf_counter() - started) * 1000)
 
     split_info = {
@@ -943,6 +1047,7 @@ def execute(
         rows_out=int(cleaned.shape[0]),
         elapsed_ms=elapsed_ms,
         smote=smote_info,
+        confusion=confusion,
     )
 
 

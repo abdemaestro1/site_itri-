@@ -12,6 +12,7 @@ Sheet                   Content
 ``Anomalies``           Every finding with severity + statistical rationale
 ``Transformations``     Applied action per feature: steps, params, status
 ``Before_After``        Quality metrics before vs after execution
+``Confusion_Matrix``    Counts + row-normalised matrix, per-class metrics
 ``Clean_Data_Sample``   First 50 rows of the exported dataset
 ======================  ==================================================
 """
@@ -117,6 +118,7 @@ class ReportBuilder:
             ),
             "cell_num": self.book.add_format({"font_color": "#0F172A", "num_format": "0.####"}),
             "cell_pct": self.book.add_format({"font_color": "#0F172A", "num_format": "0.00"}),
+            "cell_frac": self.book.add_format({"font_color": "#0F172A", "num_format": "0.0%"}),
             "label": self.book.add_format({"bold": True, "font_color": "#334155"}),
             "value": self.book.add_format({"font_color": "#0F172A"}),
             "section": self.book.add_format(
@@ -606,6 +608,154 @@ def _before_after_sheet(builder: ReportBuilder, execution: dict[str, Any]) -> No
             )
 
 
+def _confusion_sheet(builder: ReportBuilder, execution: dict[str, Any] | None) -> None:
+    """Counts + row-normalised matrix, per-class metrics and a summary block.
+
+    The sheet is always present (a report is a complete audit trail): when no
+    matrix could be computed it records the human-readable reason instead.
+    """
+    sheet = builder.book.add_worksheet("Confusion_Matrix")
+    execution = execution or {}
+    confusion = execution.get("confusion")
+    labels = [str(label) for label in confusion["labels"]] if confusion else []
+    size = len(labels)
+
+    row = builder.add_title(
+        sheet,
+        "Confusion Matrix",
+        "Rows = actual class · columns = predicted class · held-out test split only",
+        width=max(size, 6),
+    )
+
+    def _kv(pairs: list[tuple[str, Any]]) -> None:
+        """Label in column A, value merged across the matrix columns."""
+        nonlocal row
+        span = max(size, 2)
+        for label, value in pairs:
+            sheet.write(row, 0, label, builder._formats["label"])
+            fmt = (
+                builder._formats["cell_num"]
+                if isinstance(value, (int, float)) and not isinstance(value, bool)
+                else builder._formats["value"]
+            )
+            sheet.merge_range(row, 1, row, span, _cell(value), fmt)
+            row += 1
+        row += 1
+
+    if not confusion:
+        reason = execution.get("confusion_reason") or (
+            execution.get("metrics") or {}
+        ).get("confusion_reason") or (
+            "The pipeline has not been executed yet — run it on the Execution "
+            "page to compute the matrix."
+        )
+        _kv(
+            [
+                ("Status", "Not computed"),
+                ("Reason", reason),
+                (
+                    "Leakage contract",
+                    "The matrix is only ever computed on the held-out test split — "
+                    "never on a training row and never on an SMOTE synthetic row.",
+                ),
+            ]
+        )
+        sheet.set_column(0, 0, 30)
+        return
+
+    binary = confusion.get("binary") or {}
+    summary: list[tuple[str, Any]] = [
+        ("Model", confusion.get("model", "—")),
+        ("Evaluated on", confusion.get("scope", "held-out test split only")),
+        ("Rows evaluated (test split)", confusion.get("total", 0)),
+        ("Rows trained on", confusion.get("train_rows", 0)),
+        ("Synthetic rows in evaluation", confusion.get("synthetic_rows_in_eval", 0)),
+        ("Accuracy", confusion.get("accuracy", 0.0)),
+        ("Macro F1", confusion.get("macro_f1", 0.0)),
+        ("Weighted F1", confusion.get("weighted_f1", 0.0)),
+    ]
+    if binary:
+        summary.extend(
+            [
+                ("Positive class", binary.get("positive_label", "—")),
+                ("Negative class", binary.get("negative_label", "—")),
+                ("True positives (tp)", binary.get("tp", 0)),
+                ("False positives (fp)", binary.get("fp", 0)),
+                ("False negatives (fn)", binary.get("fn", 0)),
+                ("True negatives (tn)", binary.get("tn", 0)),
+            ]
+        )
+    _kv(summary)
+
+    def _matrix_block(title: str, values: list[list[Any]], fmt_key: str) -> None:
+        nonlocal row
+        sheet.merge_range(
+            row, 0, row, size, f" {title} ", builder._formats["section"]
+        )
+        row += 1
+        header_row = row
+        sheet.write(header_row, 0, "Actual \\ Predicted", builder._formats["header"])
+        for index, label in enumerate(labels):
+            sheet.write(header_row, index + 1, label, builder._formats["header"])
+        sheet.set_row(header_row, 30)
+        first = header_row + 1
+        for r, label in enumerate(labels):
+            excel_row = first + r
+            sheet.write(excel_row, 0, label, builder._formats["label"])
+            for c in range(size):
+                sheet.write(excel_row, c + 1, _cell(values[r][c]), builder._formats[fmt_key])
+        last = first + size - 1
+        # Red → amber → green heat scale so the diagonal reads at a glance.
+        sheet.conditional_format(
+            first,
+            1,
+            last,
+            size,
+            {
+                "type": "3_color_scale",
+                "min_color": "#FEE2E2",
+                "mid_color": "#FEF3C7",
+                "max_color": "#DCFCE7",
+            },
+        )
+        row = last + 2
+
+    _matrix_block("Counts", confusion["matrix"], "cell_num")
+    _matrix_block("Row-normalised (share of each actual class)", confusion["normalized"], "cell_frac")
+
+    sheet.merge_range(row, 0, row, 4, " Per-class metrics ", builder._formats["section"])
+    row += 1
+    header_row = row
+    for index, name in enumerate(["Class", "Precision", "Recall", "F1", "Support"]):
+        sheet.write(header_row, index, name, builder._formats["header"])
+    sheet.set_row(header_row, 30)
+    for offset, entry in enumerate(confusion["per_class"]):
+        excel_row = header_row + 1 + offset
+        sheet.write(excel_row, 0, _cell(entry["label"]), builder._formats["label"])
+        sheet.write(excel_row, 1, entry["precision"], builder._formats["cell_frac"])
+        sheet.write(excel_row, 2, entry["recall"], builder._formats["cell_frac"])
+        sheet.write(excel_row, 3, entry["f1"], builder._formats["cell_frac"])
+        sheet.write(excel_row, 4, int(entry["support"]), builder._formats["cell_num"])
+    row = header_row + len(confusion["per_class"]) + 2
+
+    _kv(
+        [
+            (
+                "Leakage contract",
+                "The classifier was fitted on the training split (plus any SMOTE "
+                "synthetic tail) and scored only on the held-out test split — no "
+                "training row and no synthetic row entered this matrix.",
+            ),
+        ]
+    )
+
+    # Column widths last: `write_key_values`-style helpers and the tables above
+    # would otherwise leave column B at 60 characters wide.
+    sheet.set_column(0, 0, 30)
+    if size:
+        sheet.set_column(1, size, 14)
+
+
 def _sample_sheet(builder: ReportBuilder, clean_df: pd.DataFrame) -> None:
     sheet = builder.book.add_worksheet("Clean_Data_Sample")
     row = builder.add_title(
@@ -743,6 +893,9 @@ def build_report(
     if execution:
         execution = {**execution, "quality_rows": quality_rows}
         _before_after_sheet(builder, execution)
+    # Always present (even before execution) so the workbook is a complete
+    # audit trail — the "not computed" state records the reason.
+    _confusion_sheet(builder, execution)
     if clean_df is not None and not clean_df.empty:
         _sample_sheet(builder, clean_df)
 

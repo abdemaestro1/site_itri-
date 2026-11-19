@@ -135,6 +135,56 @@ class PlanResponse(BaseModel):
 # --------------------------------------------------------------------------- #
 # Execution
 # --------------------------------------------------------------------------- #
+class ConfusionClassOut(BaseModel):
+    """Per-class precision / recall / F1 / support (strict: no stray keys)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | int | float | bool
+    precision: float
+    recall: float
+    f1: float
+    support: int
+
+
+class ConfusionBinaryOut(BaseModel):
+    """tp / fp / fn / tn with the positive class stated explicitly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    positive_label: str | int | float | bool
+    negative_label: str | int | float | bool
+    tp: int
+    fp: int
+    fn: int
+    tn: int
+
+
+class ConfusionMatrixOut(BaseModel):
+    """Confusion matrix payload (classification only — ``None`` elsewhere).
+
+    ``matrix`` / ``normalized`` are square (rows = actual, columns =
+    predicted) and always cover every known class, including classes absent
+    from the evaluated split (their row/column is all zeros).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    labels: list[str | int | float | bool]
+    matrix: list[list[int]]
+    normalized: list[list[float]]
+    per_class: list[ConfusionClassOut]
+    accuracy: float
+    macro_f1: float
+    weighted_f1: float
+    total: int
+    binary: ConfusionBinaryOut | None = None
+    model: str
+    scope: str
+    train_rows: int
+    synthetic_rows_in_eval: int
+
+
 class ExecuteResponse(BaseModel):
     dataset_id: str
     status: Literal["completed"]
@@ -150,6 +200,8 @@ class ExecuteResponse(BaseModel):
     elapsed_ms: int
     # SMOTE report (before/after class distribution) — None when not requested.
     smote: dict[str, Any] | None = None
+    # Confusion matrix — None for regression / unsupervised / ineligible runs.
+    confusion: ConfusionMatrixOut | None = None
 
 
 class DatasetStateResponse(BaseModel):

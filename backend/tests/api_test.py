@@ -223,7 +223,7 @@ def main() -> int:
     status, report_bytes, ctype = request("GET", f"/api/dataset/{dataset_id}/report", raw=True)
     check("report generated", status == 200 and report_bytes[:2] == b"PK")
     sheets = pd.ExcelFile(io.BytesIO(report_bytes)).sheet_names
-    check("report sheets", len(sheets) == 8, ", ".join(sheets))
+    check("report sheets", len(sheets) == 9, ", ".join(sheets))
 
     status, body, _ = request("GET", f"/api/dataset/{dataset_id}")
     check("state restore", status == 200 and body["executed"] is True

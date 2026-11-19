@@ -329,7 +329,8 @@ def main() -> int:
     sheets = pd.ExcelFile(io.BytesIO(report)).sheet_names
     expected = [
         "Dataset_Overview", "Feature_Summary", "Statistical_Metrics",
-        "Missing_Values", "Anomalies", "Transformations", "Before_After", "Clean_Data_Sample",
+        "Missing_Values", "Anomalies", "Transformations", "Before_After",
+        "Confusion_Matrix", "Clean_Data_Sample",
     ]
     check("all sheets present", sheets == expected, ", ".join(sheets))
 

@@ -11,11 +11,12 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
 from ..core.balancing import detect_imbalance
+from ..core.confusion import detect_confusion_eligibility
 from ..core.executor import _applied_list, execute
 from ..core.planner import plan_from_session
 from ..core.reporting import build_report
 from ..config import settings
-from ..errors import PayloadError
+from ..errors import NotFoundError, PayloadError
 from ..schemas import ExecuteResponse, PlanRequest
 from ..store import store
 
@@ -113,6 +114,7 @@ def execute_pipeline(dataset_id: str, body: PlanRequest | None = None) -> Execut
             plan,
             target=session.target,
             learning_type=session.learning_type,
+            task=session.task,
             balancing=balancing,
         )
 
@@ -128,6 +130,8 @@ def execute_pipeline(dataset_id: str, body: PlanRequest | None = None) -> Execut
             "columns_out": [str(column) for column in result.clean_df.columns],
             "executed_at": datetime.now(timezone.utc).isoformat(),
             "smote": result.smote,
+            # Persisted so a reload restores the matrix (like `smote`).
+            "confusion": result.confusion,
         }
 
         return ExecuteResponse(
@@ -144,7 +148,48 @@ def execute_pipeline(dataset_id: str, body: PlanRequest | None = None) -> Execut
             warnings=result.warnings,
             elapsed_ms=result.elapsed_ms,
             smote=result.smote,
+            confusion=result.confusion,
         )
+
+
+@router.get("/dataset/{dataset_id}/confusion")
+def get_confusion_matrix(dataset_id: str) -> dict[str, Any]:
+    """Return the stored confusion matrix, or explain why there is none.
+
+    * **422** — the setup cannot produce one (regression / unsupervised /
+      a single class); ``hint`` carries the human-readable reason.
+    * **404** — the setup is eligible but the pipeline has not been executed
+      (or the last run could not evaluate the held-out split).
+    """
+    session = store.get(dataset_id)
+    eligibility = detect_confusion_eligibility(
+        session.df,
+        target=session.target,
+        learning_type=session.learning_type,
+        task=session.task,
+    )
+    if not eligibility["eligible"]:
+        raise PayloadError(
+            "A confusion matrix is not available for this dataset.",
+            hint=eligibility["reason"],
+            details={"eligibility": eligibility},
+        )
+
+    execution = session.execution or {}
+    confusion = execution.get("confusion")
+    if confusion is None:
+        reason = execution.get("metrics", {}).get("confusion_reason")
+        raise NotFoundError(
+            "The confusion matrix has not been computed yet.",
+            hint=reason or "Run the pipeline on the Execution page, then retry.",
+            details={"eligibility": eligibility},
+        )
+
+    return {
+        "dataset_id": session.dataset_id,
+        "eligibility": eligibility,
+        "confusion": confusion,
+    }
 
 
 @router.get("/dataset/{dataset_id}/download")
@@ -206,6 +251,8 @@ def download_report(dataset_id: str) -> Response:
                 "metrics": session.execution["metrics"],
                 "split": session.execution["split"],
                 "smote": session.execution.get("smote"),
+                "confusion": session.execution.get("confusion"),
+                "confusion_reason": session.execution.get("metrics", {}).get("confusion_reason"),
             }
         else:
             # Still useful before execution: the report then documents the plan.
