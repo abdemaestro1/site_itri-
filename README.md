@@ -3,7 +3,8 @@
 **Data preprocessing & cleaning platform** — upload a messy CSV/Excel file, explore it,
 review every anomaly with its statistical justification, run a leakage-safe cleaning
 pipeline (with optional **SMOTE class balancing** for imbalanced classification targets),
-and download the cleaned dataset plus an automated multi-sheet Excel report.
+evaluate it with a **confusion matrix** on the held-out test split, and download the cleaned
+dataset plus an automated multi-sheet Excel report.
 
 Built as a TP (Travaux Pratiques) deliverable: a **React (Vite + Tailwind CSS)** frontend
 on top of a **FastAPI** backend using **pandas** and **scikit-learn**.
@@ -182,6 +183,63 @@ equal the *training-split* statistic and must differ from the full-data statisti
 
 ---
 
+## Confusion matrix
+
+For a **supervised classification** target the execution step also fits a default
+classifier (`RandomForestClassifier`, 100 trees, `RANDOM_STATE`) and scores it, producing a
+confusion matrix (error matrix) that the UI, the API and the Excel report all share.
+
+| | |
+|---|---|
+| **Backend** | `app/core/confusion.py` — `compute_confusion()` (pure metric maths), `detect_confusion_eligibility()` (guard + reason), `fit_and_evaluate()` (fit → predict → payload) |
+| **Wired in** | `executor.py` attaches it to `ExecutionResult.confusion` and mirrors `accuracy` / `macro_f1` / `weighted_f1` into `metrics` |
+| **Contract** | `ConfusionMatrixOut` (`schemas.py`, `extra="forbid"`); `ExecuteResponse.confusion` is `null` for regression / unsupervised runs |
+| **Endpoint** | `GET /api/dataset/{id}/confusion` → `200` with the payload, `422` when ineligible (with the reason in `hint`), `404` when eligible but not yet computed |
+| **Persistence** | stored in `session.execution` like `smote`, so a browser reload restores it |
+| **Report** | `Confusion_Matrix` sheet: counts with a red→amber→green colour scale, a row-normalised table, per-class precision/recall/F1/support and a summary block |
+| **Frontend** | `ConfusionMatrixCard.jsx` on the Export page — CSS-grid heatmap, Counts / Normalized toggle, per-cell tooltip, per-class table, accuracy & macro-F1 badges |
+
+**Payload shape**
+
+```json
+{
+  "labels": ["no", "yes"],
+  "matrix": [[41, 16], [14, 4]],
+  "normalized": [[0.719, 0.281], [0.778, 0.222]],
+  "per_class": [{"label": "no", "precision": 0.74, "recall": 0.72, "f1": 0.73, "support": 57}],
+  "accuracy": 0.6, "macro_f1": 0.47, "weighted_f1": 0.61, "total": 75,
+  "binary": {"positive_label": "yes", "negative_label": "no", "tp": 4, "fp": 16, "fn": 14, "tn": 41},
+  "model": "RandomForestClassifier", "scope": "held-out test split only",
+  "train_rows": 300, "synthetic_rows_in_eval": 0
+}
+```
+
+* `matrix` is rows = actual, columns = predicted; a class absent from the evaluated split
+  keeps a zero row/column instead of disappearing.
+* `normalized` is row-normalised (a zero-support row is `0.0`, never a division by zero).
+* For binary problems `binary` states the **positive class explicitly** — the minority class
+  of the evaluated rows, ties falling back to the last label (scikit-learn `classes_[1]`
+  convention) — and gives `tp` / `fp` / `fn` / `tn`, which always sum to `total`.
+* **Eligibility**: supervised + classification + ≥ 2 classes. Otherwise the payload is `null`
+  and `metrics.confusion_reason` carries a human-readable explanation, which the UI shows as
+  an honest "not applicable" state instead of an empty chart.
+
+### Leakage contract (mandatory)
+
+The same rigor as SMOTE applies, and it is enforced in code, not by convention:
+
+1. The classifier is fitted **on the training split only** — the natural rows that survived
+   preparation plus the SMOTE synthetic tail (both derive from `train_idx`).
+2. The matrix is computed **only on the held-out test split** — never on a training row.
+3. Rows flagged `is_synthetic` can never enter the evaluation set: the test frame is built
+   from the *pre-SMOTE* transform, and `fit_and_evaluate()` additionally drops any flagged
+   row and reports the count in `synthetic_rows_in_eval` (always `0`).
+
+Assertions live in the smoke test (`matrix sums to the test-set size`,
+`synthetic_rows_in_eval == 0`, `fit_and_evaluate` scores exactly `len(test_idx)` rows).
+
+---
+
 ## Security notes
 
 * **Secrets** — only environment variables; `.env` is git-ignored (`.env` / `.env.*`
@@ -200,6 +258,8 @@ equal the *training-split* statistic and must differ from the full-data statisti
 * **Leakage-safe SMOTE** — synthetic minority rows are interpolated from the training
   split only (held-out rows never contribute a neighbour), appended at the end of the
   export and flagged in an `is_synthetic` column so they can be audited or dropped.
+* **Leakage-safe evaluation** — the confusion matrix is computed on the held-out test split
+  only: no training row and no `is_synthetic` row is ever scored.
 
 ---
 
@@ -265,8 +325,9 @@ TP-site-web-itri/
 │   │   ├── store.py            # in-memory LRU dataset sessions
 │   │   ├── routers/            # dataset · analysis · execution
 │   │   └── core/               # loading, kinds, profiling, anomalies, actions,
-│   │                           # planner, executor, reporting
-│   └── tests/                  # smoke_test.py (50 checks) · api_test.py (33 checks)
+│   │                           # planner, executor, balancing, confusion,
+│   │                           # reporting
+│   └── tests/                  # smoke_test.py (105 checks) · api_test.py (68 checks)
 └── frontend/
     ├── Dockerfile              # node:22-alpine build → nginx:1.27-alpine serve
     ├── nginx.conf              # SPA fallback, gzip, /api proxy, security headers
@@ -295,6 +356,7 @@ TP-site-web-itri/
 | `POST` | `/api/dataset/{id}/plan` | validate decisions → compiled pipeline |
 | `GET` | `/api/dataset/{id}/preview` | before/after table (fit on train split only) |
 | `POST` | `/api/dataset/{id}/execute` | run the pipeline → metrics + audit |
+| `GET` | `/api/dataset/{id}/confusion` | confusion matrix (or the reason there is none) |
 | `GET` | `/api/dataset/{id}/download?format=csv\|xlsx` | cleaned dataset |
 | `GET` | `/api/dataset/{id}/report` | automated Excel report |
 | `DELETE` | `/api/dataset/{id}` | release the session |
