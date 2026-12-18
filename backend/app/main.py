@@ -1,4 +1,4 @@
-"""DataPrep Studio — FastAPI application.
+"""Data Cleaner — FastAPI application.
 
 Run locally::
 
@@ -42,7 +42,7 @@ logging.getLogger("multipart").setLevel(logging.WARNING)
 logger = logging.getLogger("dataprep")
 
 app = FastAPI(
-    title="DataPrep Studio API",
+    title="Data Cleaner API",
     version=__version__,
     description=(
         "Enterprise-grade data preprocessing & cleaning API: import, EDA, "
@@ -168,7 +168,10 @@ def system_info() -> dict:
 # --------------------------------------------------------------------------- #
 def _mount_frontend() -> None:
     index_file = FRONTEND_DIST / "index.html"
-    if not settings.serve_frontend or not index_file.exists():
+    if not settings.serve_frontend:
+        logger.info("Frontend serving disabled (SERVE_FRONTEND=false) — API-only mode.")
+        return
+    if not index_file.exists():
         logger.info("Frontend not mounted (dist/index.html missing) — API-only mode.")
         return
 

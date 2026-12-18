@@ -1,4 +1,4 @@
-"""Runtime configuration for the DataPrep Studio backend.
+"""Runtime configuration for the Data Cleaner backend.
 
 All values are overridable through environment variables so the same code base
 can run in development, CI and production without edits.

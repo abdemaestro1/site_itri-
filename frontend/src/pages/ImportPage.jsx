@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   BarChart3,
   Database,
@@ -97,6 +98,12 @@ export function ImportPage() {
           eyebrow="Step 1 of 5"
           title="Import & configuration"
           description="Start by uploading the dataset you want to profile and clean. Files stay in server memory for this session only and are never written to disk."
+          actions={
+            <Button variant="ghost" size="sm" onClick={() => navigate('/')}>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Home
+            </Button>
+          }
         />
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">

@@ -1,13 +1,14 @@
 import { CheckCircle2, FileSpreadsheet, Loader2, Moon, Sun } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../../store/AppContext';
 import { cn } from '../../lib/cn';
 import { Badge } from '../ui/Badge';
+import { AppIcon } from '../ui/AppIcon';
 import { NAV_ITEMS } from './Sidebar';
 
 function pageMeta(pathname) {
   if (pathname === '/') return NAV_ITEMS[0];
-  return NAV_ITEMS.find((item) => item.to !== '/' && pathname.startsWith(item.to)) || NAV_ITEMS[0];
+  return NAV_ITEMS.find((item) => pathname.startsWith(item.to)) || NAV_ITEMS[0];
 }
 
 export function Topbar() {
@@ -19,9 +20,13 @@ export function Topbar() {
     <header className="sticky top-0 z-30 border-b border-line bg-bg/85 backdrop-blur-md">
       <div className="flex h-16 items-center justify-between gap-4 px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-sky-500 md:hidden">
-            <FileSpreadsheet className="h-4.5 w-4.5 text-white" style={{ width: 18, height: 18 }} />
-          </span>
+          <Link
+            to="/"
+            aria-label="Data Cleaner — home"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg md:hidden"
+          >
+            <AppIcon size={36} className="h-9 w-9 rounded-lg shadow-glow" />
+          </Link>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-brand-400 md:inline">
@@ -91,8 +96,7 @@ export function Topbar() {
       {/* Compact step indicator on small screens */}
       <div className="flex items-center gap-1.5 overflow-x-auto border-t border-line px-4 py-2 md:hidden">
         {NAV_ITEMS.map((item) => {
-          const active =
-            item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to);
+          const active = location.pathname.startsWith(item.to);
           const locked = item.step > 1 && !isConfigured;
           return (
             <span

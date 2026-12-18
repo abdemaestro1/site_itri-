@@ -2,8 +2,11 @@ import {
   BarChart3,
   Database,
   Download,
+<<<<<<< HEAD
   FileSpreadsheet,
   Filter,
+=======
+>>>>>>> improuve
   Lock,
   Moon,
   Plus,
@@ -16,10 +19,11 @@ import { useApp } from '../../store/AppContext';
 import { cn } from '../../lib/cn';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { AppIcon } from '../ui/AppIcon';
 
 export const NAV_ITEMS = [
   {
-    to: '/',
+    to: '/import',
     label: 'Import & Configure',
     short: 'Import',
     step: 1,
@@ -63,12 +67,10 @@ export const NAV_ITEMS = [
 function Brand() {
   return (
     <div className="flex items-center gap-3 px-5 py-5">
-      <span className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-sky-500 shadow-glow">
-        <FileSpreadsheet className="h-5 w-5 text-white" aria-hidden="true" />
-      </span>
+      <AppIcon size={36} className="h-9 w-9 rounded-xl shadow-glow" />
       <div className="min-w-0">
-        <p className="truncate text-sm font-semibold tracking-tight text-fg">DataPrep Studio</p>
-        <p className="truncate text-[11px] text-faint">Preprocessing &amp; Cleaning</p>
+        <p className="truncate text-sm font-semibold tracking-tight text-fg">Data Cleaner</p>
+        <p className="truncate text-[11px] text-faint">Clean · Analyse · Export</p>
       </div>
     </div>
   );
@@ -83,7 +85,7 @@ export function Sidebar() {
 
   const handleNewDataset = async () => {
     await closeSession(true);
-    navigate('/');
+    navigate('/import');
   };
 
   return (
@@ -91,21 +93,19 @@ export function Sidebar() {
       <Brand />
 
       <nav className="flex-1 space-y-1 px-3" aria-label="Workflow steps">
+        <p className="label-caps px-3 pb-1 pt-2">Workflow</p>
         {NAV_ITEMS.map((item) => {
           const locked = item.step > 1 && !configured;
-          const active =
-            item.to === '/'
-              ? location.pathname === '/'
-              : location.pathname.startsWith(item.to);
+          const active = location.pathname.startsWith(item.to);
           const Icon = item.icon;
 
           return (
             <NavLink
               key={item.to}
-              to={locked ? '/' : item.to}
+              to={locked ? '/import' : item.to}
               aria-disabled={locked}
               className={cn(
-                'group relative flex items-start gap-3 rounded-lg px-3 py-2.5 transition-all duration-150',
+                'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 transition-all duration-150',
                 active
                   ? 'bg-brand/15 text-fg ring-1 ring-inset ring-brand/30'
                   : locked
@@ -117,9 +117,15 @@ export function Sidebar() {
               }}
               title={locked ? 'Import and configure a dataset first' : item.description}
             >
+              {active ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r-full bg-brand"
+                />
+              ) : null}
               <span
                 className={cn(
-                  'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset transition-colors',
                   active
                     ? 'bg-brand/20 text-brand-400 ring-brand/40'
                     : 'bg-surface-2 text-faint ring-line group-hover:text-muted',
@@ -131,21 +137,16 @@ export function Sidebar() {
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 )}
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2">
-                  <span className="truncate text-[13px] font-medium">{item.label}</span>
-                  <span
-                    className={cn(
-                      'rounded px-1 py-px text-[10px] font-semibold tabular-nums',
-                      active ? 'bg-brand/25 text-brand-300' : 'bg-surface-2 text-faint',
-                    )}
-                  >
-                    {item.step}
-                  </span>
-                </span>
-                <span className="mt-0.5 block truncate text-[11px] text-faint">
-                  {item.description}
-                </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                {item.label}
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums',
+                  active ? 'bg-brand/25 text-brand-300' : 'bg-surface-2 text-faint',
+                )}
+              >
+                {item.step}
               </span>
             </NavLink>
           );

@@ -1,3 +1,3 @@
-"""DataPrep Studio — backend application package."""
+"""Data Cleaner — backend application package."""
 
 __version__ = "1.0.0"

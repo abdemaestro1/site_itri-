@@ -1,4 +1,4 @@
-# DataPrep Studio
+# Data Cleaner
 
 **Data preprocessing & cleaning platform** — upload a messy CSV/Excel file, explore it,
 review every anomaly with its statistical justification, run a leakage-safe cleaning
@@ -58,6 +58,10 @@ backend — so no CORS is involved. The backend is additionally published on
 ---
 
 ## Quick start (Docker — recommended)
+
+> **Just want it running?** With Node 20+ and Python 3.12 installed, skip Docker and run
+> `npm run dev` from the project root — it starts the API and the UI together (see
+> *Local development* below).
 
 ### 1. Clone the repository
 
@@ -147,20 +151,38 @@ All variables live in `.env` (git-ignored — **never commit it**). Compose read
 
 ## Local development (without Docker)
 
-**Terminal 1 — backend**
+The repository root ships a `package.json` with convenience scripts, so the whole
+stack starts with one command — from the **project root**, not from `frontend/`:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r backend/requirements.txt
-.venv/bin/uvicorn app.main:app --reload --port 8000 --app-dir backend
+npm run dev          # FastAPI :8000 + Vite :5173  (proxies /api → :8000)
 ```
 
-**Terminal 2 — frontend**
+| Command | What it starts |
+|---|---|
+| `npm run dev` | backend **and** frontend, tagged output, one Ctrl+C stops both |
+| `npm run dev:api` | FastAPI only → <http://127.0.0.1:8000/api/docs> |
+| `npm run dev:web` | Vite only → <http://localhost:5173> |
+| `npm run build` | production bundle into `frontend/dist/` |
+| `npm start` | FastAPI serving the built bundle on a single port → <http://127.0.0.1:8000> |
+| `npm test` | backend smoke test (no server needed) |
+
+One-time setup (the launcher finds `.venv` on Windows and `.venv/bin` on Linux/macOS):
 
 ```bash
-cd frontend
-npm install
-npm run dev          # http://localhost:5173  (proxies /api → :8000)
+python -m venv .venv
+.venv/Scripts/pip install -r backend/requirements.txt   # macOS/Linux: .venv/bin/pip
+npm --prefix frontend install
+```
+
+Prefer to run the two processes yourself? The underlying commands are still:
+
+```bash
+# Terminal 1 — backend
+.venv/Scripts/python -m uvicorn app.main:app --reload --port 8000 --app-dir backend
+
+# Terminal 2 — frontend
+npm --prefix frontend run dev        # http://localhost:5173
 ```
 
 Vite only exposes variables prefixed with `VITE_` — see `frontend/.env.example`.
@@ -171,15 +193,23 @@ Vite only exposes variables prefixed with `VITE_` — see `frontend/.env.example
 
 ```bash
 # End-to-end logic + leakage assertions (no server needed)
-cd backend && ../.venv/bin/python tests/smoke_test.py
+npm test
+
+# Same suite by hand (Windows path shown; use .venv/bin/python on Linux/macOS)
+cd backend && ..\.venv\Scripts\python.exe tests/smoke_test.py
 
 # Feature selection — all three families + router contract (no server needed)
 cd backend && ../.venv/bin/python tests/feature_selection_test.py
 
 # HTTP contract tests (needs a running server on :8000)
+<<<<<<< HEAD
 .venv/bin/uvicorn app.main:app --port 8000 --app-dir backend &
 cd backend && ../.venv/bin/python tests/api_test.py
 cd backend && ../.venv/bin/python tests/features_http_test.py
+=======
+npm run dev:api        # in a second terminal
+npm test -- tests/api_test.py
+>>>>>>> improuve
 ```
 
 The smoke test contains a **direct leakage assertion**: the fitted scaler's centre must
@@ -343,6 +373,8 @@ docker compose up -d
 ```
 TP-site-web-itri/
 ├── docker-compose.yml          # orchestration: frontend + backend + healthchecks
+├── package.json                # npm entry point: dev · build · start · test
+├── scripts/                    # dev.mjs (API + UI launcher) · test-backend.mjs
 ├── .env.example                # all supported environment variables (placeholders)
 ├── backend/
 │   ├── Dockerfile              # multi-stage, slim, non-root, HEALTHCHECK
@@ -369,8 +401,13 @@ TP-site-web-itri/
     └── src/
         ├── api/client.js       # fetch wrapper — base URL from VITE_API_BASE
         ├── store/AppContext.jsx
+<<<<<<< HEAD
         ├── components/         # ui · layout · shared · eda · preprocess · feature-selection
         └── pages/              # Import · EDA · Preprocessing · FeatureSelection · Export · 404
+=======
+        ├── components/         # ui · layout · shared · eda · preprocess
+        └── pages/              # Intro (landing) · Import · EDA · Preprocessing · Export · 404
+>>>>>>> improuve
 ```
 
 ---

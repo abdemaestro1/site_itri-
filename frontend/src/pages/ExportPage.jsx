@@ -86,7 +86,7 @@ export function ExportPage() {
   const handleReset = async () => {
     setConfirmReset(false);
     const done = await closeSession(true);
-    if (done) navigate('/');
+    if (done) navigate('/import');
   };
 
   const downloadButtons = (

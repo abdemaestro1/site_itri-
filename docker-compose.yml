@@ -1,5 +1,5 @@
 # =============================================================================
-# DataPrep Studio — production stack
+# Data Cleaner — production stack
 #
 #   browser ──▶ frontend (nginx :8080) ──/api/*──▶ backend (uvicorn :8000)
 #
