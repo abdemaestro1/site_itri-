@@ -50,6 +50,12 @@ class DatasetSession:
     )
     execution: dict[str, Any] | None = None
     clean_df: pd.DataFrame | None = None
+    # --- feature selection (step 4) ----------------------------------------
+    # Last run payload (scores, kept/dropped, history) and the keep-list the
+    # user actually applied for export. Both are cleared when the target
+    # changes, because they are derived from it.
+    feature_selection: dict[str, Any] | None = None
+    selected_features: list[str] | None = None
     last_access: float = field(default_factory=time.time)
 
     # Serialises plan/preview/execute operations for this dataset.

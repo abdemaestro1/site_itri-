@@ -1,0 +1,16 @@
+{
+  "name": "dataprep-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "DataPrep Studio — root launcher: `npm run dev` starts backend (FastAPI) + frontend (Vite) together",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,green \".venv\\\\Scripts\\\\python.exe -m uvicorn app.main:app --reload --port 8000 --app-dir backend\" \"npm --prefix frontend run dev\"",
+    "dev:backend": ".venv\\\\Scripts\\\\python.exe -m uvicorn app.main:app --reload --port 8000 --app-dir backend",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "lint": "npm --prefix frontend run lint"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

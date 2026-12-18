@@ -129,7 +129,7 @@ export function EdaPage() {
     return (
       <div className="mx-auto max-w-6xl">
         <PageHeader
-          eyebrow="Step 2 of 4"
+          eyebrow="Step 2 of 5"
           title="Exploratory data analysis"
           description="Understanding the data before touching it."
         />
@@ -141,7 +141,7 @@ export function EdaPage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        eyebrow="Step 2 of 4"
+        eyebrow="Step 2 of 5"
         title="Exploratory data analysis"
         description="Everything below is measured on the raw file exactly as it was imported — this is the honest “before” state."
         actions={

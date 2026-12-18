@@ -204,6 +204,124 @@ class ExecuteResponse(BaseModel):
     confusion: ConfusionMatrixOut | None = None
 
 
+# --------------------------------------------------------------------------- #
+# Feature selection (step 4 of the wizard)
+# --------------------------------------------------------------------------- #
+class FilterParams(_RequestModel):
+    """Statistical filtering: metric + threshold / top-K keep-rule.
+
+    ``threshold`` / ``top_k`` semantics depend on ``selection``:
+    keep when ``score >= threshold`` (threshold) or keep the K best (topk).
+    """
+
+    metric: Literal["auto", "pearson", "chi2", "mutual_info"] = "auto"
+    selection: Literal["threshold", "topk"] = "threshold"
+    # int|float union + validator (the BalancingIn trick): strict mode would
+    # reject a JSON `1` for a plain `float` field, and JavaScript serialises
+    # the number 1.0 as `1`.
+    threshold: int | float = 0.05
+    top_k: int = Field(default=10, ge=1, le=1000, description="K for the top-K rule")
+
+    @field_validator("threshold", mode="after")
+    @classmethod
+    def _unit_interval(cls, value: int | float) -> float:
+        ratio = float(value)
+        if not 0 <= ratio <= 1:
+            raise ValueError("threshold must be between 0 and 1.")
+        return ratio
+
+
+class WrapperParams(_RequestModel):
+    """Iterative subset search: strategy + evaluation metric + search budget.
+
+    ``min_improvement`` is the plateau tolerance: the minimum validation-score
+    gain required to *add* a feature (forward) / the maximum score loss
+    tolerated when *removing* one (backward).
+    """
+
+    strategy: Literal["forward", "backward", "rfe"] = "forward"
+    metric: Literal["accuracy", "f1", "f2", "r2", "rmse"] = "accuracy"
+    estimator: Literal["random_forest", "linear"] = "random_forest"
+    n_features: int = Field(
+        default=10, ge=1, le=1000, description="Target K — stop / prune down to this many"
+    )
+    min_improvement: int | float = 0.001
+    max_steps: int = Field(default=40, ge=1, le=200, description="Hard cap on search steps")
+
+    @field_validator("min_improvement", mode="after")
+    @classmethod
+    def _non_negative(cls, value: int | float) -> float:
+        tolerance = float(value)
+        if tolerance < 0:
+            raise ValueError("min_improvement must be >= 0.")
+        return tolerance
+
+
+class EmbeddedParams(_RequestModel):
+    """Model-integrated ranking: one fit, keep by importance threshold / top-K."""
+
+    estimator: Literal["random_forest", "lasso", "ridge"] = "random_forest"
+    selection: Literal["threshold", "topk"] = "threshold"
+    threshold: int | float = 0.02
+    top_k: int = Field(default=10, ge=1, le=1000, description="K for the top-K rule")
+
+    @field_validator("threshold", mode="after")
+    @classmethod
+    def _unit_interval(cls, value: int | float) -> float:
+        ratio = float(value)
+        if not 0 <= ratio <= 1:
+            raise ValueError("threshold must be between 0 and 1.")
+        return ratio
+
+
+class FeatureSelectionRequest(_RequestModel):
+    """Run one feature-selection method (step 2 → step 3 of the wizard).
+
+    The parameter block that matches ``method`` is optional — when omitted the
+    server-side defaults of that block are used, so a minimal body is just
+    ``{"target": "y", "method": "filter"}``.
+    """
+
+    target: str = Field(min_length=1, description="Target variable Y")
+    task: Literal["classification", "regression", "auto"] = "auto"
+    method: Literal["filter", "wrapper", "embedded"]
+    filter: FilterParams | None = None
+    wrapper: WrapperParams | None = None
+    embedded: EmbeddedParams | None = None
+
+    @field_validator("target", mode="after")
+    @classmethod
+    def _strip_target(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("target is required.")
+        return stripped
+
+
+class ApplySelectionRequest(_RequestModel):
+    """Persist the keep-list produced by the last run (step 4 of the wizard).
+
+    The target column is exported automatically and must not be listed here.
+    """
+
+    features: list[str] = Field(min_length=1, description="Feature columns to keep")
+
+    @field_validator("features", mode="after")
+    @classmethod
+    def _clean_features(cls, values: list[str]) -> list[str]:
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for raw in values:
+            name = raw.strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            cleaned.append(name)
+        if not cleaned:
+            raise ValueError("features must contain at least one column name.")
+        return cleaned
+
+
 class DatasetStateResponse(BaseModel):
     dataset_id: str
     filename: str
@@ -220,6 +338,10 @@ class DatasetStateResponse(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
     executed: bool = False
     execution: dict[str, Any] | None = None
+    # Last feature-selection run + the applied keep-list (step 4) — restored
+    # after a page reload exactly like `execution`.
+    feature_selection: dict[str, Any] | None = None
+    selected_features: list[str] | None = None
 
 
 class HealthResponse(BaseModel):

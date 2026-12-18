@@ -40,6 +40,9 @@ def _session_state(session: Any) -> DatasetStateResponse:
         options=session.options,
         executed=session.clean_df is not None,
         execution=execution,
+        # Feature selection (step 4) — restored after a reload like `execution`.
+        feature_selection=session.feature_selection,
+        selected_features=session.selected_features,
     )
 
 
@@ -140,6 +143,10 @@ def configure_dataset(dataset_id: str, body: ConfigureRequest) -> ConfigureRespo
             session.decisions = {}
             session.clean_df = None
             session.execution = None
+            # Feature selection scores features against the target — a new
+            # target invalidates both the last run and the applied keep-list.
+            session.feature_selection = None
+            session.selected_features = None
 
     return ConfigureResponse(
         dataset_id=session.dataset_id,

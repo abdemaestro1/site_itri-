@@ -8,6 +8,7 @@ import { LoadingState } from './components/ui/Spinner';
 import { ImportPage } from './pages/ImportPage';
 import { EdaPage } from './pages/EdaPage';
 import { PreprocessingPage } from './pages/PreprocessingPage';
+import { FeatureSelectionPage } from './pages/FeatureSelectionPage';
 import { ExportPage } from './pages/ExportPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -70,6 +71,14 @@ export default function App() {
                 element={
                   <Guard>
                     <PreprocessingPage />
+                  </Guard>
+                }
+              />
+              <Route
+                path="/feature-selection"
+                element={
+                  <Guard>
+                    <FeatureSelectionPage />
                   </Guard>
                 }
               />

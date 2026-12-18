@@ -23,7 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import __version__
 from .config import FRONTEND_DIST, settings
 from .errors import FileTooLargeError, register_exception_handlers
-from .routers import analysis, dataset, execution
+from .routers import analysis, dataset, execution, features
 from .schemas import HealthResponse
 
 # --------------------------------------------------------------------------- #
@@ -116,6 +116,7 @@ register_exception_handlers(app)
 app.include_router(dataset.router)
 app.include_router(analysis.router)
 app.include_router(execution.router)
+app.include_router(features.router)
 
 
 @app.get("/health", tags=["system"])

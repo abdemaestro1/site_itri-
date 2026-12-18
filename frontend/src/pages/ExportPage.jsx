@@ -148,7 +148,7 @@ export function ExportPage() {
   return (
     <div className="mx-auto max-w-[1400px]">
       <PageHeader
-        eyebrow="Step 4 of 4"
+        eyebrow="Step 5 of 5"
         title="Execution & export"
         description="Fit the pipeline on the training split only, inspect the quality delta, then download the cleaned dataset and the automated Excel report."
         actions={

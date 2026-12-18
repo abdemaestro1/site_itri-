@@ -43,6 +43,12 @@ export function AppProvider({ children }) {
   // Confusion matrix of the last run — null for regression / unsupervised /
   // not-yet-computed (the API then carries a human-readable reason instead).
   const [confusion, setConfusion] = useState(null);
+  // Feature selection (step 4): the last run payload + the applied keep-list.
+  // Both persist server-side, so a reload restores the wizard where it was.
+  const [featureSelection, setFeatureSelection] = useState(null);
+  const [selectedFeatures, setSelectedFeatures] = useState(null);
+  // Column inventory + target preview for the wizard's first step.
+  const [featureMeta, setFeatureMeta] = useState(null);
 
   const [busy, setBusy] = useState({});
   const [restoring, setRestoring] = useState(true);
@@ -143,6 +149,9 @@ export function AppProvider({ children }) {
     setImbalance(null);
     setBalancing(DEFAULT_BALANCING);
     setConfusion(null);
+    setFeatureSelection(null);
+    setSelectedFeatures(null);
+    setFeatureMeta(null);
   }, []);
 
   const persistSession = useCallback((datasetId) => {
@@ -385,6 +394,68 @@ export function AppProvider({ children }) {
     [dataset, run, pushToast],
   );
 
+  /* ------------------------------------------------------------------ */
+  /* Feature selection (step 4)                                          */
+  /* ------------------------------------------------------------------ */
+
+  /** Column inventory + rich preview of the target chosen on wizard step 1. */
+  const loadFeatureMeta = useCallback(
+    (target = null) =>
+      run('fsMeta', async () => {
+        const query = target ? `?target=${encodeURIComponent(target)}` : '';
+        const result = await api.get(
+          `/api/dataset/${dataset.dataset_id}/feature-selection/meta${query}`,
+        );
+        setFeatureMeta(result);
+        return result;
+      }),
+    [dataset, run],
+  );
+
+  /** Run filter / wrapper / embedded against the chosen target. */
+  const runFeatureSelection = useCallback(
+    (payload) =>
+      run('fsRun', async () => {
+        const result = await api.post(
+          `/api/dataset/${dataset.dataset_id}/feature-selection/run`,
+          payload,
+        );
+        setFeatureSelection(result);
+        // The server drops any previous keep-list with the new run — mirror it.
+        setSelectedFeatures(null);
+        return result;
+      }),
+    [dataset, run],
+  );
+
+  /** Persist the keep-list produced by the last run (enables the download). */
+  const applyFeatureSelection = useCallback(
+    (features) =>
+      run('fsApply', async () => {
+        const result = await api.post(
+          `/api/dataset/${dataset.dataset_id}/feature-selection/apply`,
+          { features },
+        );
+        setSelectedFeatures(result.selected_features);
+        return result;
+      }),
+    [dataset, run],
+  );
+
+  /** Download the pruned dataset (kept features + target) as CSV / XLSX. */
+  const downloadFeatureSelected = useCallback(
+    (format = 'csv') =>
+      run('fsDownload', async () => {
+        const name = await downloadFile(
+          `/api/dataset/${dataset.dataset_id}/feature-selection/download?format=${format}`,
+          `selected_dataset.${format === 'xlsx' ? 'xlsx' : 'csv'}`,
+        );
+        pushToast({ type: 'success', title: 'Download started', description: name });
+        return name;
+      }),
+    [dataset, run, pushToast],
+  );
+
   const closeSession = useCallback(
     (deleteRemote = true) =>
       run('close', async () => {
@@ -449,6 +520,9 @@ export function AppProvider({ children }) {
         setExecution(state.execution || null);
         // Restored like `balancing`: the matrix persists server-side with the run.
         setConfusion(state.execution?.confusion || null);
+        // Feature selection (step 4) — restores the wizard to its last step.
+        setFeatureSelection(state.feature_selection || null);
+        setSelectedFeatures(state.selected_features || null);
       } catch (error) {
         if (error instanceof ApiError && (error.status === 404 || error.code === 'not_found')) {
           forgetSession();
@@ -476,6 +550,9 @@ export function AppProvider({ children }) {
       preview,
       execution,
       confusion,
+      featureSelection,
+      selectedFeatures,
+      featureMeta,
       // --- ui --- //
       busy,
       restoring,
@@ -498,6 +575,10 @@ export function AppProvider({ children }) {
       executePipeline,
       downloadClean,
       downloadReport,
+      loadFeatureMeta,
+      runFeatureSelection,
+      applyFeatureSelection,
+      downloadFeatureSelected,
       closeSession,
       pushToast,
       dismissToast,
@@ -517,6 +598,9 @@ export function AppProvider({ children }) {
       preview,
       execution,
       confusion,
+      featureSelection,
+      selectedFeatures,
+      featureMeta,
       busy,
       restoring,
       toasts,
@@ -536,6 +620,10 @@ export function AppProvider({ children }) {
       executePipeline,
       downloadClean,
       downloadReport,
+      loadFeatureMeta,
+      runFeatureSelection,
+      applyFeatureSelection,
+      downloadFeatureSelected,
       closeSession,
       pushToast,
       dismissToast,

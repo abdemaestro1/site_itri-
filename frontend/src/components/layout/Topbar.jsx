@@ -25,7 +25,7 @@ export function Topbar() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-brand-400 md:inline">
-                Step {meta.step} / 4
+                Step {meta.step} / 5
               </span>
               <span className="hidden text-faint md:inline">·</span>
               <h1 className="truncate text-[15px] font-semibold text-fg">{meta.label}</h1>
@@ -35,7 +35,7 @@ export function Topbar() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {busy.profile || busy.analysis || busy.execute ? (
+          {busy.profile || busy.analysis || busy.execute || busy.fsRun ? (
             <span className="hidden items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11px] text-muted sm:inline-flex">
               <Loader2 className="h-3 w-3 animate-spin text-brand" aria-hidden="true" />
               Working…

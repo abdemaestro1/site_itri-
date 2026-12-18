@@ -122,7 +122,7 @@ export function PreprocessingPage() {
     return (
       <div className="mx-auto max-w-7xl">
         <PageHeader
-          eyebrow="Step 3 of 4"
+          eyebrow="Step 3 of 5"
           title="Preprocessing hub"
           description="Per-feature anomalies, statistical justification and interactive overrides."
         />
@@ -136,7 +136,7 @@ export function PreprocessingPage() {
   return (
     <div className="mx-auto max-w-[1600px]">
       <PageHeader
-        eyebrow="Step 3 of 4"
+        eyebrow="Step 3 of 5"
         title="Preprocessing hub"
         description={`Every feature is diagnosed with a statistical justification, given a recommended action, and left fully overridable — accept, customise or bypass.`}
         actions={

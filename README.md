@@ -173,9 +173,13 @@ Vite only exposes variables prefixed with `VITE_` — see `frontend/.env.example
 # End-to-end logic + leakage assertions (no server needed)
 cd backend && ../.venv/bin/python tests/smoke_test.py
 
+# Feature selection — all three families + router contract (no server needed)
+cd backend && ../.venv/bin/python tests/feature_selection_test.py
+
 # HTTP contract tests (needs a running server on :8000)
 .venv/bin/uvicorn app.main:app --port 8000 --app-dir backend &
 cd backend && ../.venv/bin/python tests/api_test.py
+cd backend && ../.venv/bin/python tests/features_http_test.py
 ```
 
 The smoke test contains a **direct leakage assertion**: the fitted scaler's centre must
@@ -237,6 +241,33 @@ The same rigor as SMOTE applies, and it is enforced in code, not by convention:
 
 Assertions live in the smoke test (`matrix sums to the test-set size`,
 `synthetic_rows_in_eval == 0`, `fit_and_evaluate` scores exactly `len(test_idx)` rows).
+
+---
+
+## Feature selection
+
+Step 4 of the wizard scores **every candidate column against the target (Y)** with one of the
+three foundational families and exports the pruned dataset.
+
+| Family | Methods | Score (normalised to [0, 1]) | Keep rule |
+|---|---|---|---|
+| **Filter** | Pearson r (numeric) · χ² → Cramér's V (categorical) · mutual information (any dependence) | relevance of the feature to Y | threshold (`score ≥ t`) or top-K |
+| **Wrapper** | forward selection · backward elimination · RFE — evaluated on a held-out split | change in the validation metric (gain / removal delta / final weight) | stop at K or on the plateau tolerance |
+| **Embedded** | Random Forest impurity importance · Lasso / Ridge \|coefficient\| (one fit) | share of the total model weight | threshold or top-K |
+
+| | |
+|---|---|
+| **Backend** | `app/core/feature_selection.py` — one float matrix column per original feature (ordinal-encoded + imputed, analysis-only), `run_feature_selection()` dispatches to `_run_filter` / `_run_wrapper` / `_run_embedded` |
+| **Contract** | `FeatureSelectionRequest` + `FilterParams` / `WrapperParams` / `EmbeddedParams` / `ApplySelectionRequest` (`schemas.py`, `extra="forbid"`, strict) |
+| **Endpoints** | `GET …/feature-selection/meta` (columns + target preview) · `POST …/run` · `POST …/apply` · `GET …/download?format=csv\|xlsx` |
+| **Persistence** | `session.feature_selection` (last run) + `session.selected_features` (applied keep-list) — restored by `GET /api/dataset/{id}`, both invalidated when the target changes |
+| **Leakage** | wrapper methods score on a held-out 80/20 split; any standardisation is fitted on the train rows only; everything seeded with `RANDOM_STATE` |
+| **Frontend** | `FeatureSelectionPage.jsx` — 4-step wizard (target → method & params → importance charts → export); horizontal bar chart (kept = green, dropped = slate), wrapper trajectory line chart, ranking table with click-to-override status pills |
+
+* Unscorable columns (datetime / free text / identifier) are reported as **excluded** with a
+  reason instead of being ranked low; they leave the export unless explicitly included.
+* The export is **standalone**: it prunes the original uploaded table and does not touch the
+  cleaning pipeline — both artefacts can coexist.
 
 ---
 
@@ -323,11 +354,12 @@ TP-site-web-itri/
 │   │   ├── errors.py           # unified {error:{code,message,hint,details}} envelope
 │   │   ├── schemas.py          # strict Pydantic request/response contracts
 │   │   ├── store.py            # in-memory LRU dataset sessions
-│   │   ├── routers/            # dataset · analysis · execution
+│   │   ├── routers/            # dataset · analysis · execution · features
 │   │   └── core/               # loading, kinds, profiling, anomalies, actions,
 │   │                           # planner, executor, balancing, confusion,
-│   │                           # reporting
-│   └── tests/                  # smoke_test.py (105 checks) · api_test.py (68 checks)
+│   │                           # reporting, feature_selection
+│   └── tests/                  # smoke_test.py · feature_selection_test.py ·
+│                               # api_test.py · features_http_test.py
 └── frontend/
     ├── Dockerfile              # node:22-alpine build → nginx:1.27-alpine serve
     ├── nginx.conf              # SPA fallback, gzip, /api proxy, security headers
@@ -337,8 +369,8 @@ TP-site-web-itri/
     └── src/
         ├── api/client.js       # fetch wrapper — base URL from VITE_API_BASE
         ├── store/AppContext.jsx
-        ├── components/         # ui · layout · shared · eda · preprocess
-        └── pages/              # Import · EDA · Preprocessing · Export · 404
+        ├── components/         # ui · layout · shared · eda · preprocess · feature-selection
+        └── pages/              # Import · EDA · Preprocessing · FeatureSelection · Export · 404
 ```
 
 ---
@@ -357,6 +389,10 @@ TP-site-web-itri/
 | `GET` | `/api/dataset/{id}/preview` | before/after table (fit on train split only) |
 | `POST` | `/api/dataset/{id}/execute` | run the pipeline → metrics + audit |
 | `GET` | `/api/dataset/{id}/confusion` | confusion matrix (or the reason there is none) |
+| `GET` | `/api/dataset/{id}/feature-selection/meta?target=` | column inventory + target preview |
+| `POST` | `/api/dataset/{id}/feature-selection/run` | run filter / wrapper / embedded |
+| `POST` | `/api/dataset/{id}/feature-selection/apply` | persist the keep-list |
+| `GET` | `/api/dataset/{id}/feature-selection/download?format=csv\|xlsx` | pruned dataset (kept + target) |
 | `GET` | `/api/dataset/{id}/download?format=csv\|xlsx` | cleaned dataset |
 | `GET` | `/api/dataset/{id}/report` | automated Excel report |
 | `DELETE` | `/api/dataset/{id}` | release the session |

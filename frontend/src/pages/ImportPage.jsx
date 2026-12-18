@@ -94,7 +94,7 @@ export function ImportPage() {
     return (
       <div className="mx-auto max-w-5xl">
         <PageHeader
-          eyebrow="Step 1 of 4"
+          eyebrow="Step 1 of 5"
           title="Import & configuration"
           description="Start by uploading the dataset you want to profile and clean. Files stay in server memory for this session only and are never written to disk."
         />
@@ -150,7 +150,7 @@ export function ImportPage() {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        eyebrow="Step 1 of 4"
+        eyebrow="Step 1 of 5"
         title={config ? 'Dataset ready' : 'Configure the learning task'}
         description={
           config
