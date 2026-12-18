@@ -12,7 +12,7 @@ export function NotFoundPage() {
         title="Page not found"
         description="That URL does not match any step of the workflow. Head back to the import step to start a new dataset."
         action={
-          <Button onClick={() => navigate('/')}>
+          <Button onClick={() => navigate('/import')}>
             <Home className="h-4 w-4" aria-hidden="true" />
             Back to import
           </Button>

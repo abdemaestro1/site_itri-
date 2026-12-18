@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # =============================================================================
-# DataPrep Studio — frontend (React + Vite) served by Nginx
+# Data Cleaner — frontend (React + Vite) served by Nginx
 #
 # Multi-stage build:
 #   stage 1 (build)  — node:22-alpine runs `npm ci` + `npm run build`

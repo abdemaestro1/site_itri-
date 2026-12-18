@@ -15,7 +15,7 @@ export class ErrorBoundary extends Component {
 
   componentDidCatch(error, info) {
     // Surface the failure in the console for debugging.
-    console.error('[DataPrep Studio] render error:', error, info);
+    console.error('[Data Cleaner] render error:', error, info);
   }
 
   render() {

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # =============================================================================
-# DataPrep Studio — backend (FastAPI + pandas + scikit-learn)
+# Data Cleaner — backend (FastAPI + pandas + scikit-learn)
 #
 # Multi-stage build:
 #   stage 1 (builder)  — install the production dependencies into a venv

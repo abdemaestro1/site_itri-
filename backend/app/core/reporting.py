@@ -229,7 +229,7 @@ def _overview_sheet(builder: ReportBuilder, payload: dict[str, Any]) -> Any:
     sheet = builder.book.add_worksheet("Dataset_Overview")
     row = builder.add_title(
         sheet,
-        "DataPrep Studio — Dataset Overview",
+        "Data Cleaner — Dataset Overview",
         f"Generated {payload['generated_at']} · automated preprocessing report",
         width=2,
     )

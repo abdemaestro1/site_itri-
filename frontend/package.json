@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "DataPrep Studio — enterprise data preprocessing & cleaning dashboard (React + Vite + Tailwind CSS)",
+  "description": "Data Cleaner — enterprise data preprocessing & cleaning dashboard (React + Vite + Tailwind CSS)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

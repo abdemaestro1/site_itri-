@@ -5,6 +5,7 @@ import { Topbar } from './components/layout/Topbar';
 import { ToastStack } from './components/shared/ToastStack';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { LoadingState } from './components/ui/Spinner';
+import { IntroPage } from './pages/IntroPage';
 import { ImportPage } from './pages/ImportPage';
 import { EdaPage } from './pages/EdaPage';
 import { PreprocessingPage } from './pages/PreprocessingPage';
@@ -27,7 +28,7 @@ function Guard({ children }) {
     );
   }
   if (!dataset) return <Navigate to="/" replace />;
-  if (!config) return <Navigate to="/" replace />;
+  if (!config) return <Navigate to="/import" replace />;
   return children;
 }
 
@@ -35,28 +36,43 @@ function HomeRoute() {
   const { dataset, config, restoring } = useApp();
   if (restoring) {
     return (
-      <div className="mx-auto max-w-3xl pt-10">
+      <div className="flex min-h-screen items-center justify-center px-6">
         <LoadingState label="Restoring your session…" />
       </div>
     );
   }
   // Already imported + configured → jump straight to the analysis.
   if (dataset && config) return <Navigate to="/eda" replace />;
-  return <ImportPage />;
+  // Imported but not configured yet → resume where the user left off.
+  if (dataset) return <Navigate to="/import" replace />;
+  // Nothing loaded yet → welcome the user on the intro page first.
+  return <IntroPage />;
 }
 
 export default function App() {
   const location = useLocation();
 
+  // The intro page owns the whole viewport (no app chrome) so it reads as a
+  // proper landing screen; every other route shows the sidebar + topbar.
+  const showChrome = location.pathname !== '/';
+
   return (
     <ErrorBoundary>
       <div className="flex min-h-screen bg-bg">
-        <Sidebar />
+        {showChrome ? <Sidebar /> : null}
         <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar />
-          <main key={location.pathname} className="flex-1 px-4 py-6 md:px-6 animate-fade-in">
+          {showChrome ? <Topbar /> : null}
+          <main
+            key={location.pathname}
+            className={
+              showChrome
+                ? 'flex-1 px-4 py-6 md:px-6 animate-fade-in'
+                : 'flex-1 animate-fade-in'
+            }
+          >
             <Routes>
               <Route path="/" element={<HomeRoute />} />
+              <Route path="/import" element={<ImportPage />} />
               <Route
                 path="/eda"
                 element={

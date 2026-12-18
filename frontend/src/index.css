@@ -100,7 +100,7 @@ html.light {
 @layer components {
   /* Shared card shell used by every panel in the product. */
   .panel {
-    @apply rounded-xl border border-line bg-surface shadow-card;
+    @apply rounded-2xl border border-line bg-surface shadow-card;
   }
 
   .panel-hover {
@@ -154,5 +154,24 @@ html.light {
       ),
       linear-gradient(to bottom, rgb(var(--border)) 1px, transparent 1px);
     background-size: 12px 12px;
+  }
+}
+
+/* The default gradient is tuned for dark surfaces; darken it on light ones
+   so the headline keeps AA-level contrast. */
+html.light .text-gradient {
+  background-image: linear-gradient(to right, #4f46e5, #6366f1, #0284c7);
+}
+
+/* Respect the OS motion preference: entrance and ambient animations collapse
+   to a single near-instant frame instead of looping forever. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
